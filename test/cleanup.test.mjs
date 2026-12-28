@@ -7,20 +7,22 @@ import os from 'node:os'
 import path from 'node:path'
 import {TEAM} from '../model.mjs'
 import {createService,parseResponse} from '../worker.mjs'
+import {cleanupService} from '../cleanup.mjs'
 
 // Every Orca command is simulated. Only the disposable Git repository below is real.
-async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatOnly=false}={}){
-  const state={calls:[],writes:[],hidden:new Map(),items:[],chats:[],trees:[],events:[],refuseChat:false,refuseItem:false}
+async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatOnly=false,persistent=false}={}){
+  const state={calls:[],writes:[],hidden:new Map(),items:[],chats:[],trees:[],events:[],mail:[],refuseChat:false,refuseItem:false}
   const storage={keys:async()=>[...state.hidden.keys()],set:async(k,v)=>state.hidden.set(k,v)}
+  if(persistent)Object.assign(storage,{get:async k=>state.hidden.get(k),delete:async k=>state.hidden.delete(k)})
   const host={call:async()=>({projects:[]})}
   const root={bot:'FeatureDev',id:randomUUID(),home:home||shared,title:'单独任务',closed:false,lastActivityAt:1}
-  const child={bot:'Design',id:randomUUID(),home:false,title:'FeatureDev: 事项1 · Design · 轮次1',closed:false,lastActivityAt:2}
-  const item={uid:randomUUID(),number:1,title:'清理测试',chat:{id:root.id},owner:{name:root.bot},version:2,description:'',status:open?'needs_you':'done'}
+  const child={bot:'Design',id:randomUUID(),home:false,title:'任意标题',closed:false,lastActivityAt:2}
+  const item={uid:randomUUID(),number:1,title:'清理测试',chat:{id:root.id,kind:root.home?'home':'chat'},owner:{name:root.bot,botId:'bot0'},version:2,description:'',status:open?'needs_you':'done'}
   state.chats.push(root)
   if(!chatOnly){
     state.chats.push(child)
     state.items.push(item)
-    state.events.push({kind:'commented',actor:{kind:'bot'},data:{text:'派发记录：Design · 轮次1 · chat:'+child.id}})
+    state.mail.push({id:'msg_a',from_handle:'orca_session_id:'+root.id,to_handle:'orca_session_id:'+child.id,type:'handoff',created_at:1407,sequence:1})
     if(shared)state.items.push({...item,number:2,uid:randomUUID()})
   }
   if(gitTree){
@@ -39,13 +41,16 @@ async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatO
     const repoId=randomUUID(),w={worktreeId:repoId+'::'+tree,workspaceKind:'git',isMainWorktree:false,bot:'FeatureDev',path:tree,
       worktreeInstanceId:randomUUID(),repoId,branch:'refs/heads/task/local',agents:[],liveTerminalCount:0,unverifiableTerminalCount:0}
     state.trees.push(w,{...w,path:main,worktreeId:repoId+'::'+main,branch:'refs/heads/main',isMainWorktree:true,bot:null})
-    item.description='工作树 ID：'+w.worktreeId
+    item.links=[{worktreeId:w.worktreeId}]
     Object.assign(state,{dir,tree,main,w})
   }
   async function run(args){
     state.calls.push(args)
     const verb=args.slice(0,2).join(' ')
     if(verb==='bot list')return {bots:TEAM.map((name,i)=>({name,id:'bot'+i}))}
+    if(verb==='orchestration worker-list')return {workers:state.workers||[]}
+    if(verb==='orchestration dispatch-show')return {dispatch:state.dispatch}
+    if(verb==='orchestration inbox')return {messages:state.mail.filter(m=>m.to_handle===args[3])}
     if(verb==='worktree ps')return {worktrees:state.trees}
     if(verb==='bot item'&&args[2]==='list')return {items:structuredClone(state.items.filter(i=>i.owner.name===args[4]))}
     if(verb==='bot item'&&args[2]==='show')return {item:structuredClone(state.items.find(i=>String(i.number)===args[3])),events:args[3]==='1'?state.events:[]}
@@ -88,22 +93,39 @@ async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatO
   const api=start(),id=chatOnly?'c'+root.id:'i1'
   const preview=ctx=>api['task.previewDelete']({id,mode:'close'},ctx)
   const remove=(p,args={},ctx)=>api['task.delete']({id,token:p.token,...args},ctx)
-  return Object.assign(state,{api,id,item,child,root,start,preview,remove})
+  return Object.assign(state,{api,id,item,child,root,start,preview,remove,run,storage})
 }
 
-test('共用主聊天不关闭，保留另一事项，重新加载后删除结果仍生效',async t=>{
+test('共用主聊天和支线均保留，不给出会话或目录删除票据',async t=>{
   const f=await fixture(t,{shared:true})
   const p=await f.preview()
-  assert.equal(p.chats.filter(c=>c.keep).length,1)
+  assert(p.blocked.length&&!p.token&&p.chats.every(c=>c.keep))
+  await assert.rejects(f.remove(p),/过期/)
   assert.equal(f.writes.length,0)
-  await f.remove(p)
+  assert.equal(f.hidden.size,0)
   assert.equal(f.root.closed,false)
+  assert.equal(f.child.closed,false)
+})
+test('主聊天不作为任务独占记录，不提供永久删除定位',async t=>{
+  const f=await fixture(t,{home:true})
+  const h=history(f),p=await h.preview()
+  assert(p.chats.every(c=>c.keep))
+  assert(!p.review&&!p.token)
+  await assert.rejects(h.locate(p,f.root),/清单/)
+  assert.deepEqual(f.writes,[])
+})
+test('已核实的独立聊天可关闭，重新加载后移除结果仍生效',async t=>{
+  const f=await fixture(t)
+  const p=await f.preview()
+  assert.equal(p.chats.filter(c=>!c.keep).length,2)
+  await f.remove(p)
+  assert.equal(f.root.closed,true)
   assert.equal(f.child.closed,true)
   assert.equal(f.hidden.size,1)
-  assert.deepEqual((await f.start()['board.load']()).tasks.map(t=>t.number),[2])
+  assert.deepEqual((await f.start()['board.load']()).tasks.map(t=>t.number),[])
   await assert.rejects(f.remove(p),/过期/)
   f.item.status='in_progress'
-  assert.equal((await f.start()['board.load']()).tasks.length,2)
+  assert.equal((await f.start()['board.load']()).tasks.length,1)
 })
 test('单独会话关闭后不再展示，重新打开仍可使用',async t=>{
   const f=await fixture(t,{chatOnly:true})
@@ -112,6 +134,114 @@ test('单独会话关闭后不再展示，重新打开仍可使用',async t=>{
   assert.equal((await f.start()['board.load']()).tasks.length,0)
   f.root.closed=false
   assert.equal((await f.start()['board.load']()).tasks.length,1)
+})
+
+// Exercise the cleanup boundary independently of the indexer's own filters.
+// Even a stale or contradictory row must not authorize an unrelated deletion.
+async function isolated(t,gitTree=false){
+  const f=await fixture(t,{gitTree})
+  const node={i:1,r:1,verified:true,chat:f.child.id,dispatchIds:['msg_a']}
+  const task={id:f.id,number:1,owner:f.root.bot,chatId:f.root.id,nodes:[node],phase:'done',
+    treeId:f.w?.worktreeId,path:f.tree,treeProof:gitTree?'linked':'',treeInstance:f.w?.worktreeInstanceId,branch:'task/local'}
+  const row={item:f.item,chat:f.root,t:task}
+  const state={bots:(await f.run(['bot','list'])).bots,allRows:[row],rows:new Map([[f.id,row]]),
+    chats:f.chats,trees:f.trees,agents:new Map()}
+  const forgotten=[]
+  const api=cleanupService({storage:f.storage,run:f.run,fresh:async()=>state,locked:()=>false,
+    invalidate:()=>{},forget:r=>forgotten.push(r.item.uid)})
+  const preview=()=>api.preview({id:f.id,mode:'close'})
+  const remove=p=>api.remove({id:f.id,token:p.token})
+  return {...f,node,task,row,state,api,forgotten,preview,remove}
+}
+
+test('未核实、消息编号缺失、跨 Bot 或多个事项占用的支线只能保留',async t=>{
+  for(const change of [
+    f=>f.node.verified=false, f=>f.node.dispatchIds=[], f=>f.node.dispatchIds=['wrong'],
+    f=>f.node.i=2, f=>f.node.r=0, f=>f.child.shared=true,
+    f=>f.task.nodes.push({...f.node,r:2}),
+    f=>f.state.allRows.push({t:{chatId:f.child.id,nodes:[]}}),
+    f=>f.state.allRows.push({t:{chatId:randomUUID(),nodes:[{...f.node,chat:randomUUID()}]}})
+  ]){
+    const f=await isolated(t)
+    change(f)
+    const p=await f.preview()
+    assert(p.chats.find(c=>c.bot==='Design')?.keep)
+    assert.equal(f.writes.length,0)
+  }
+})
+
+test('同一会话多轮采用不同派发 ID 只关闭一次，成功后清掉对应事项关联',async t=>{
+  const f=await isolated(t)
+  f.task.nodes.push({...f.node,r:2,dispatchIds:['msg_b']})
+  const first=await f.preview()
+  f.node.dispatchIds=['msg_new']
+  await assert.rejects(f.remove(first),/变化/)
+  assert.deepEqual(f.forgotten,[])
+  await f.remove(await f.preview())
+  assert.equal(f.writes.flat().filter(id=>id===f.child.id).length,1)
+  assert.deepEqual(f.forgotten,[f.item.uid])
+})
+
+test('主聊天缺失、重复、非独占、归属不符或信息不全均不发票据',async t=>{
+  for(const change of [
+    f=>f.state.chats.shift(), f=>f.state.chats.push({...f.root}), f=>f.root.groupId='group',
+    f=>f.item.owner.botId='other', f=>f.item.chat.id=randomUUID(), f=>f.item.number=2,
+    f=>f.state.incomplete=true, f=>f.task.uncertain=true, f=>f.task.shared=true,
+    f=>f.state.allRows.push({t:{chatId:f.root.id,nodes:[]}})
+  ]){
+    const f=await isolated(t)
+    change(f)
+    const p=await f.preview()
+    assert(p.blocked.length&&!p.token)
+    assert(!(await f.api.preview({id:f.id})).review)
+    assert.equal(f.writes.length,0)
+  }
+})
+
+test('树实例与关联证据都要吻合，原生创建关系或人工确认均不能覆盖归属冲突',async t=>{
+  const f=await isolated(t,true)
+  f.item.links=[]
+  f.item.description='工作树 ID：'+f.w.worktreeId
+  assert((await f.preview()).tree.keep)
+  f.task.treeProof='comment'
+  f.w.botOwner={botId:f.item.owner.botId,how:'created'}
+  assert.match((await f.preview()).tree.keep,/核对关联/)
+  f.task.treeProof='linked'
+  f.w.botOwner={botId:f.item.owner.botId,originChatSessionId:f.root.id,how:'created'}
+  assert.equal((await f.preview()).tree.path,f.tree)
+  assert(!(await f.preview()).tree.keep)
+  f.w.botOwner.how='unverified'
+  assert((await f.preview()).tree.keep)
+  delete f.w.botOwner
+  f.task.treeProof='confirmed'
+  const ok=await f.preview()
+  assert(!ok.tree.keep&&ok.token)
+  f.w.botOwner={botId:f.item.owner.botId,originChatSessionId:randomUUID(),how:'created'}
+  assert((await f.preview()).tree.keep)
+  delete f.w.botOwner
+  f.task.treeInstance=randomUUID()
+  assert((await f.preview()).tree.keep)
+  f.task.treeInstance=f.w.worktreeInstanceId
+  f.task.treeProof=''
+  assert((await f.preview()).tree.keep)
+  assert.deepEqual(f.writes,[])
+})
+
+test('原生移除只接受当前面板核实过的消失记录，不接受工作树被替换',async t=>{
+  const f=await isolated(t,true)
+  const p=await f.api.preview({id:f.id})
+  const root=p.chats.find(c=>c.bot===f.root.bot)
+  f.state.chats.shift()
+  const check={id:f.id,review:p.review,slot:root.slot}
+  assert.deepEqual(await f.api.checkHistory(check),{present:false,taskPresent:true})
+  const next={id:f.id,previousReview:p.review}
+  const other=await f.api.preview(next,{panel:{id:'other'}})
+  assert(other.blocked.length&&!other.token&&!other.review)
+  f.w.worktreeInstanceId=randomUUID()
+  f.task.treeInstance=f.w.worktreeInstanceId
+  const changed=await f.api.preview(next)
+  assert(changed.blocked.length&&!changed.token&&!changed.review)
+  assert.equal(f.writes.length,0)
 })
 test('预览限定面板、版本和时效，取消或重复使用令牌不会操作任务',async t=>{
   const f=await fixture(t)
@@ -158,12 +288,44 @@ test('真实临时 Git 工作树删除，默认保留本地分支和主仓，重
   assert.equal(f.writes.flat().includes('--force'),false)
   assert.equal((await f.start()['board.load']()).tasks.length,0)
 })
+test('按原生工作树创建方校验归属，拒绝同名不同 Bot 或不同发起聊天',async t=>{
+  const f=await fixture(t,{gitTree:true})
+  f.item.links=[]
+  f.w.botOwner={botId:f.item.owner.botId,originChatSessionId:f.root.id,how:'created'}
+  const p=await f.preview()
+  assert(!p.tree.keep&&p.token)
+  f.w.botOwner.botId='anotherBot'
+  await assert.rejects(f.remove(p),/变化/)
+  assert((await f.preview()).tree.keep)
+  f.w.botOwner.botId=f.item.owner.botId
+  f.w.botOwner.originChatSessionId=randomUUID()
+  assert((await f.preview()).tree.keep)
+  assert.deepEqual(f.writes,[])
+})
+test('看板手工核对的工作树可用于清理，完成后清除本地关联',async t=>{
+  const f=await fixture(t,{gitTree:true,persistent:true})
+  f.item.links=[]
+  const {id}=f
+  assert((await f.preview()).tree.keep)
+  const {trees,token}=await f.api['tree.options']({id})
+  assert.equal(trees.length,1)
+  await f.api['tree.bind']({id,token,treeId:trees[0].id,instance:trees[0].instance})
+  const p=await f.preview()
+  assert(!p.tree.keep&&p.token)
+  assert([...f.hidden.keys()].some(k=>k.startsWith('flow.v1.')))
+  await f.remove(p)
+  assert.equal(f.writes.filter(a=>a[0]==='worktree').length,1)
+  assert(![...f.hidden.keys()].some(k=>k.startsWith('flow.v1.')))
+})
 test('预览后变更文件、替换工作树实例、正在运行的终端均阻止误删',async t=>{
   const f=await fixture(t,{gitTree:true})
-  const before=await f.preview()
+  const before=await f.preview(),original=f.w.worktreeInstanceId
   f.w.worktreeInstanceId=randomUUID()
   await assert.rejects(f.remove(before),/变化/)
+  assert((await f.preview()).tree.keep)
+  f.w.worktreeInstanceId=original
   const clean=await f.preview()
+  assert(!clean.tree.keep)
   await fs.writeFile(path.join(f.tree,'tracked'),'new')
   await assert.rejects(f.remove(clean),/变化/)
   f.w.liveTerminalCount=1
@@ -197,17 +359,18 @@ test('未提交、未跟踪和忽略的文档需单独确认，明确勾选才�
   await assert.rejects(fs.stat(f.tree),{code:'ENOENT'})
   assert.doesNotMatch(f.git('-C',f.main,'branch','--list'),/task\/local/)
 })
-test('共享、只匹配路径、跨 Bot 和主仓工作树始终保留',async t=>{
+test('共享、仅文字提到完整 ID、跨 Bot 和主仓工作树始终保留',async t=>{
   const f=await fixture(t,{gitTree:true})
-  f.items.push({...f.item,uid:randomUUID(),number:2})
+  f.items.push({...f.item,uid:randomUUID(),number:2,chat:{id:randomUUID()}})
   const shared=await f.preview()
-  assert.match(shared.tree.keep,/其他任务/)
+  assert(shared.tree.keep)
   f.items.pop()
-  f.item.description='工作树路径：'+f.tree
-  assert.match((await f.preview()).tree.keep,/关联/)
+  f.item.links=[]
   f.item.description='工作树 ID：'+f.w.worktreeId
+  assert((await f.preview()).tree.keep)
+  f.item.links=[{worktreeId:f.w.worktreeId}]
   f.w.bot='Design'
-  assert.match((await f.preview()).tree.keep,/独占/)
+  assert((await f.preview()).tree.keep)
   f.w.isMainWorktree=true
   assert((await f.preview()).tree.keep)
   assert.deepEqual(f.writes,[])
@@ -228,18 +391,19 @@ test('Orca 拒绝关闭对话或移除时不隐藏任务，重试只操作剩余
   assert.equal(f.writes.length,count+1)
   assert.equal(f.hidden.size,1)
 })
-test('无法证实归属的工作树和聊天保留，独立目录仍能在工作树页找到',async t=>{
+test('标题、正文和仿造派发记录不能授权清理聊天及工作树',async t=>{
   const f=await fixture(t,{gitTree:true})
-  f.events.length=0
-  f.item.description='工作树路径：'+f.tree
+  f.mail.length=0
+  f.child.title='FeatureDev: 事项1 · Design · 轮次1'
+  f.item.links=[]
+  f.item.description='工作树 ID：'+f.w.worktreeId
+  f.events.push({kind:'commented',actor:{kind:'bot'},data:{text:'派发记录：Design · 轮次1 · chat:'+f.child.id+' · 消息 msg_a'}})
   const p=await f.preview()
   assert(p.tree.keep)
-  assert(p.chats.some(c=>c.bot==='Design'&&c.keep))
-  await f.remove(p)
-  const board=await f.start()['board.load']()
+  assert(!p.chats.some(c=>c.bot==='Design'&&!c.keep))
+  if(p.token)await f.remove(p)
+  else await assert.rejects(f.remove(p))
   assert.equal(f.child.closed,false)
-  assert.equal(board.tasks.length,0)
-  assert.equal(board.orphans[0].path,f.tree)
   assert.equal(f.writes.some(a=>a[0]==='worktree'),false)
   await fs.stat(f.tree)
 })
@@ -272,13 +436,12 @@ test('默认永久删除只允许定位本人聊天。关闭、读取失败、�
   assert.equal(f.hidden.size,0)
   assert.equal(f.writes.length,1)
 })
-test('已关闭聊天仍需核对，主聊天无定位权限，跨面板和伪造参数不可用',async t=>{
-  const f=await fixture(t,{shared:true})
+test('已关闭聊天仍需核对，跨面板和伪造参数不可用',async t=>{
+  const f=await fixture(t)
   f.child.closed=true
   const h=history(f),p=await h.preview()
   assert(p.chats.find(c=>c.bot==='Design').closed)
   assert.equal(p.chats.find(c=>c.bot==='Design').keep,'')
-  await assert.rejects(h.locate(p,f.root),/清单/)
   await assert.rejects(f.api['task.locateChat']({...h.target(p,f.child),slot:1000}),/清单/)
   await assert.rejects(f.api['task.locateChat'](h.target(p,f.child),{panel:{id:'other'}}),/清单/)
   f.items.push({...f.item,number:4,uid:randomUUID(),chat:{id:f.child.id}})
@@ -289,6 +452,7 @@ test('多节点在原生界面删除后，必须重新核对工作树并再次�
   const f=await fixture(t,{gitTree:true})
   const h=history(f),p=await h.preview()
   assert.equal(p.chats.filter(c=>!c.keep).length,2)
+  await assert.rejects(h.locate(p,f.root),/先处理子/)
   f.chats.splice(f.chats.indexOf(f.child),1)
   assert.deepEqual(await h.check(p,f.child),{present:false,taskPresent:true})
   const next=await f.api['task.previewDelete']({id:f.id,previousReview:p.review})
@@ -296,6 +460,7 @@ test('多节点在原生界面删除后，必须重新核对工作树并再次�
   assert.equal(next.verified,1)
   await assert.rejects(h.locate(p,f.root),/清单/)
   f.chats.length=0
+  f.item.chat.gone=true
   assert.deepEqual(await h.check(next,f.root),{present:false,taskPresent:true})
   assert.deepEqual(f.writes,[])
   await fs.stat(f.tree)
@@ -317,4 +482,18 @@ test('关闭拒绝的真实 CLI 回执不会被误判为连接失败',()=>{
   assert.throws(()=>parseResponse(args,{code:1},'bad response'),/未返回可核实/)
   assert.throws(()=>parseResponse(args,{code:'ECONNREFUSED'},''),/无法连接/)
   assert.deepEqual(parseResponse(args,null,JSON.stringify({ok:true,result:{chats:[{status:'closed'}]}})),{chats:[{status:'closed'}]})
+})
+
+test('子 Bot 已空闲但仍有 Worker 运行时，保护原聊天和工作树，结束后解除保护',async t=>{
+  const f=await fixture(t)
+  f.workers=[{dispatchId:'ctx_a',taskId:'task_a',runId:'run_a',workerState:'running'}]
+  f.dispatch={id:'ctx_a',task_id:'task_a',run_id:'run_a',creator_orca_session_id:f.child.id,dispatched_at:3000}
+  const p=await f.preview()
+  assert(p.blocked.some(line=>line.includes('Worker')))
+  assert(!p.token)
+  assert.deepEqual(f.writes,[])
+  f.workers[0].workerState='failed'
+  const updated=await f.preview()
+  assert(updated.token)
+  assert.deepEqual(f.writes,[])
 })

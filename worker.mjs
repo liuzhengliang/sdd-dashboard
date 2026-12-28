@@ -1,9 +1,16 @@
+import {fileURLToPath} from 'node:url'
+import {createWorkerTracker,attachWorkers} from './workers.mjs'
+import {readReportImage} from './report-images.mjs'
+import {createDecisions} from './decisions.mjs'
+import {evidenceStore,inboxArgs} from './evidence.mjs'
+import {treeLinks as makeLinks,treeService,instance} from './tree-links.mjs'
 import {execFile} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {promises as fs,constants} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {fileURLToPath} from 'node:url'
 import {cleanupService,removedKeys,removalKey,verifyClose} from './cleanup.mjs'
+import {safe,eventData,detailContext,taskLogs} from './logs.mjs'
 import {assemble,unlinkedTrees,TEAM,short} from './model.mjs'
 
 // Orca writes only via the installed app's CLI. Git checks in cleanup.mjs are read-only.
@@ -16,7 +23,6 @@ const mapLimit=async(list,count,fn)=>{
   }))
   return rows
 }
-const safe = t=>short(String(t??'').replace(/(https?:\/\/)[^@\s/]+@/gi,'$1•••@').replace(/\b((?:password|token|api[_-]?key)\s*[=:]\s*)[^\s,，]+/ig,'$1•••'),12000)
 const err=message=>{throw new Error(message)}
 // A bot chats close response can be ok:true with exit status 1 and a reason
 // per chat. It means the host answered and kept one or more chats open.
@@ -46,7 +52,6 @@ export function call(args,body) {
 }
 
 const physical=async p=>p&&path.isAbsolute(p)&&(await fs.realpath(p).catch(()=>''))===p
-
 // Folder installs use "local", while Git and catalog installs use the repository owner.
 // Prefer this worker's own install when a developer has both versions enabled.
 export async function dashboardKey(run, moduleURL=import.meta.url){
@@ -103,7 +108,13 @@ async function readReport(row,name){
 
 export function createService(orca,run=call,home=os.homedir()) {
   let state,loading,sender,dispatching=false
+  const evidence=evidenceStore(orca.storage)
+  const workerSnapshot=createWorkerTracker(run,mapLimit)
   const eventsCache=new Map(),recent=new Map()
+  // Bridge the time from a successful handoff to the first FeatureDev item.
+  // Keep only the local chat fingerprints, never the user's description.
+  const submitted=new Set()
+  const pendingKey=id=>'pending.v1.'+createHash('sha256').update(id).digest('hex')
   const host=(op,input={})=>orca.host.call(op,input)
   const local=w=>!w.hostId||w.hostId==='local'
   const treeList=async()=> {
@@ -112,10 +123,10 @@ export function createService(orca,run=call,home=os.homedir()) {
     return {truncated:r.truncated,trees:rows.map(w=>({
       worktreeId:w.worktreeId,path:w.path,repoId:w.repoId,repo:w.repo,branch:w.branch,bot:w.bot,botHome:w.botHome,
       workspaceKind:w.workspaceKind,isMainWorktree:w.isMainWorktree,displayName:w.displayName,
-      linkedItems:w.linkedItems,lastActivityAt:w.lastActivityAt,createdAt:w.createdAt,
-      childWorktreeIds:w.childWorktreeIds,worktreeInstanceId:w.worktreeInstanceId,
+      botOwner:w.botOwner,linkedItems:w.linkedItems,lastActivityAt:w.lastActivityAt,createdAt:w.createdAt,
+      childWorktreeIds:w.childWorktreeIds,worktreeInstanceId:instance(w),
       liveTerminalCount:w.liveTerminalCount,unverifiableTerminalCount:w.unverifiableTerminalCount,
-      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,state:a.state}))
+      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,state:a.state,interrupted:a.interrupted===true,updatedAt:a.updatedAt}))
     }))}
   }
   async function show(item){
@@ -127,10 +138,15 @@ export function createService(orca,run=call,home=os.homedir()) {
     for(let i=0;i<24;i++){
       const reply=await run(['bot','item','show',String(item.number),...(after?['--after',after]:[])])
       if(reply.item.uid!==item.uid)err('事项已变化，请刷新。')
-      events.push(...reply.events.filter(e=>e.kind==='commented').map(e=>({
-        id:e.id,kind:e.kind,actor:{kind:e.actor?.kind},at:e.at,data:{text:safe(e.data.text)}
-      })))
-      if(!reply.nextCursor||after===reply.nextCursor)break
+      for(const e of reply.events){
+        // Use the original description with its author, not the mutable list summary.
+        if(e.kind!=='commented'&&!(e.kind==='made'&&typeof e.data?.description==='string'&&e.data.description.includes('::/')))continue
+        const actor={kind:e.actor?.kind,botId:e.actor?.botId,chatId:e.actor?.chatId}
+        const data=e.kind==='made'?{description:safe(e.data.description)}:eventData(e.data)
+        events.push({id:e.id,kind:e.kind,actor,at:e.at,data})
+      }
+      if(!reply.nextCursor)break
+      if(after===reply.nextCursor)err('事项历史分页不完整，请刷新后核对。')
       after=reply.nextCursor
       if(i===23)err('该事项的记录过多，请到 Orca 查看完整历史。')
     }
@@ -152,10 +168,14 @@ export function createService(orca,run=call,home=os.homedir()) {
   const getChats=async bot=>{
     const list=await run(['bot','chats','--bot',bot,'--all'])
     if(list.nextCursor||list.truncated||!Array.isArray(list.chats))err(bot+' 聊天列表不完整。')
-    return list.chats.map(c=>({id:c.id,bot,title:safe(c.title),home:c.home,closed:c.closed,lastActivityAt:c.lastActivityAt,lastAsked:safe(c.lastAsked),lastSaid:safe(c.lastSaid)}))
+    return list.chats.map(c=>({id:c.id,bot,kind:c.kind,people:c.people,shared:c.shared,groupId:c.groupId,title:safe(c.title),home:c.home,closed:c.closed,lastActivityAt:c.lastActivityAt,lastAsked:safe(c.lastAsked),lastSaid:safe(c.lastSaid)}))
   }
-  async function load(){
+  async function load(full=false){
     const warnings=[]
+    if(!state&&orca.storage?.keys){
+      const keys=await orca.storage.keys().catch(()=>{warnings.push('无法恢复待建事项的需求。');return []})
+      for(const key of keys)if(key.startsWith('pending.v1.'))submitted.add(key)
+    }
     const [registered,{trees,truncated},projectList,removed]=await Promise.all([
       run(['bot','list']),treeList(),host('project.list').catch(()=>null),removedKeys(orca.storage).catch(()=>{warnings.push('无法读取已移除的任务记录。');return new Set()})
     ])
@@ -171,12 +191,15 @@ export function createService(orca,run=call,home=os.homedir()) {
     })
     if(!bots.length)err('没有找到本机 FeatureDev 团队。请先在 Orca 中创建 Bot。')
     const [items,chats]=[[],[]]
+    let featureDevIncomplete=true
     const jobs=bots.flatMap(({name})=>[async()=>{
       const list=await listItems(name)
+      if(name==='FeatureDev')featureDevIncomplete=!!list.incomplete
       if(list.incomplete)warnings.push(name+' 的事项列表超过读取上限。')
       items.push(...list)
     },async()=>chats.push(...await getChats(name))])
     await mapLimit(jobs,4,async job=>{try{await job()}catch(e){warnings.push(short(e.message,120))}})
+    const pendingWorkers=chats.length?workerSnapshot().catch(()=>({rows:[],partial:true})):{rows:[],partial:false}
     const agents=new Map(trees.flatMap(t=>t.agents.map(a=>[a.id,a])))
     const events=new Map()
     items.sort((a,b)=>b.lastActivityAt-a.lastActivityAt)
@@ -185,12 +208,45 @@ export function createService(orca,run=call,home=os.homedir()) {
     })
     if(items.length>120)warnings.push('已读取最近 120 个事项的节点记录。')
     for(const no of eventsCache.keys())if(!events.has(no))eventsCache.delete(no)
-    const board=assemble({items,chats,trees,projects,agents,events})
+    for(const c of chats)c.botId=bots.find(b=>b.name===c.bot)?.id
+    const observed=await evidence.collect({items,chats,agents,run,mapLimit,warnings,full})
+    const treeLinks=makeLinks(items,trees,observed.bindings,truncated||featureDevIncomplete?undefined:events)
+    const board=assemble({items,chats,trees,projects,agents,events,treeLinks,...observed})
     const rows=new Map(),itemsByNumber=new Map(items.map(i=>[i.number,i]))
     // Keep hidden rows in the ownership index. They can still share a chat or worktree.
     const allRows=board.tasks
     const incomplete=warnings.length>0
     for(const row of allRows)if(row.t.number)row.item=itemsByNumber.get(row.t.number)
+    const workers=await pendingWorkers
+    attachWorkers(allRows,workers.rows,chats)
+    if(workers.partial)warnings.push('部分 Worker 归属或状态无法核实，仅显示已关联的记录。')
+    allRows.sort((a,b)=>b.t.updated-a.t.updated)
+    for(const {t} of allRows){
+      if(!submitted.size||t.owner!=='FeatureDev'||!t.chatId)continue
+      const key=pendingKey(t.chatId)
+      if(!submitted.has(key))continue
+      if(!t.number&&!t.closed)t.pendingRequirement=true
+      else{
+        submitted.delete(key)
+        await orca.storage?.delete(key).catch(()=>{})
+      }
+    }
+    // A finished chat turn is not a delivered requirement. A provider
+    // failure before item creation may have neither lastSaid nor a state.
+    const pending=allRows.filter(({t})=>t.pendingRequirement&&!t.shared&&t.state!=='run')
+    await mapLimit(pending,3,async({t})=>{
+      if(t.state==='done')t.state='hold'
+      const chat=await run(['agent','read','orca_session_id:'+t.chatId,'--limit','2']).catch(()=>null)
+      if(chat?.orcaSessionId!==t.chatId||!Array.isArray(chat.entries))return
+      if(chat.state==='working'){t.state='run';return}
+      const last=chat.entries.at(-1)
+      if(last?.kind!=='error')return
+      t.state='stop'
+      t.startError=/ECONNRESET|connection dropped|ETIMEDOUT|ENOTFOUND|connection refused/i.test(last.text||'')
+        ?'模型连接中断，尚未建项。请检查网络和模型服务后重试。'
+        :'FeatureDev 建项受阻，请查看下方的错误信息或详细日志。'
+      t.brief=t.startError
+    })
     const kept=allRows.filter(row=>!removed.has(removalKey(row)))
     const orphans=removed.size?unlinkedTrees(kept,trees):board.orphans
     for(const row of [...kept,...orphans.map(t=>({t}))]){
@@ -198,7 +254,9 @@ export function createService(orca,run=call,home=os.homedir()) {
       if(t.treeId&&!await physical(t.path)){t.missing=true;t.treeId=''}
       rows.set(t.id,row)
     }
-    const tasks=kept.map(row=>({...row.t,nodes:row.t.nodes.map(({i,r,state})=>({i,r,state}))}))
+    await evidence.persist(kept,observed.saved,warnings)
+    const tasks=kept.map(row=>({...row.t,nodes:row.t.nodes.map(({i,r,state,workerCount,workerState})=>
+      ({i,r,state,...(workerCount&&{workerCount}),...(workerState&&{workerState})}))}))
     let bytes=0,count=0
     const visible=[]
     for(const t of tasks){
@@ -207,23 +265,25 @@ export function createService(orca,run=call,home=os.homedir()) {
       visible.push(t)
     }
     const data={tasks:visible,orphans:orphans.slice(0,150),bots,projects,updated:Date.now(),warnings:[...new Set(warnings)].slice(0,6)}
-    state={data,rows,trees,chats,agents,projects,bots,allRows,incomplete}
+    state={data,rows,trees,treeLinks,chats,agents,projects,bots,allRows,incomplete,featureDevIncomplete}
     return data
   }
   async function sync(force=false){
     if(loading)return loading
     if(state&&Date.now()-state.data.updated<(force?1200:18000))return state.data
-    loading=load().finally(()=>{loading=null})
+    loading=load(force).finally(()=>{loading=null})
     return loading
   }
   async function fresh(){
     if(loading)await loading
-    if(state)state.data.updated=0
+    if(state)state.data={...state.data,updated:0}
     await sync(true)
     return state
   }
-  const cleanup=cleanupService({storage:orca.storage,run,fresh,locked:()=>dispatching,
+  const decisions=createDecisions({storage:orca.storage,fresh,run})
+  const cleanup=cleanupService({storage:orca.storage,run,fresh,locked:()=>dispatching,forget:evidence.forget,
     invalidate:()=>{state=null}})
+  const binding=treeService({fresh,store:evidence,physical,invalidate:()=>{state=null}})
   async function get(id){
     if(cleanup.busy())err('任务正在删除，请稍后重试。')
     if(!state)await sync()
@@ -238,11 +298,18 @@ export function createService(orca,run=call,home=os.homedir()) {
     await run(['plugin','open',key,'--editor',file])
     return 'SDD Dashboard'
   }
+  async function verifiedTree(id){
+    const previous=await get(id)
+    const row=(await fresh()).rows.get(id)
+    if(!row?.t.treeInstance||row.item?.uid!==previous.item?.uid||row.t.treeInstance!==previous.t.treeInstance||row.t.treeId!==previous.t.treeId)
+      err('未关联工作树或工作树已更换，请刷新后核对。')
+    return row
+  }
   async function openTree({id,file}){
-    const row=await get(id)
+    const row=await verifiedTree(id)
     const {treeId,path:root}=row.t
     if(!treeId||!await physical(root))err('未关联工作树或目录已移除。')
-    const w=(await treeList()).trees.find(w=>w.worktreeId===treeId&&w.path===root&&!w.botHome&&!w.isMainWorktree)
+    const w=(await treeList()).trees.find(w=>w.worktreeId===treeId&&instance(w)===row.t.treeInstance&&w.path===root&&!w.botHome&&!w.isMainWorktree)
     if(!w)err('工作树已移动，请刷新后重试。')
     const full=file?await reportPath(row,file):null
     // Opening the workspace first can replace the visible frame before the editor is ready.
@@ -261,34 +328,39 @@ export function createService(orca,run=call,home=os.homedir()) {
     await run(['bot','chats','open',to.id,'--bot',to.bot,'--focus'])
     return {ok:true}
   }
+  function workerFields({workers,workerCount,workerState}){
+    return workers?.length?{workers,workerCount,...(workerState&&{workerState})}:{}
+  }
   async function detail({id}){
     const row=await get(id)
     const {t}=row
-    const files=await indexReports(row)
-    const messages=[]
-    let source='事项记录'
-    // Several items may share Home. Never mix other items' messages into the selected one.
-    if(t.chatId&&!t.shared&&!row.chat?.home) {
-      try{
-        const result=await run(['agent','read','orca_session_id:'+t.chatId,'--limit','80'])
-        for(const entry of result.entries||[]){
-          if(entry.kind!=='message'||!['user','assistant'].includes(entry.role)||!entry.text)continue
-          if(/^(?:─+ From:|<system-|<orca[-_]|<environment_context|# AGENTS\.md|You are .+Orca)/i.test(entry.text.trim()))continue
-          messages.push({user:entry.role==='user',text:short(safe(entry.text),2400)})
-        }
-        if(messages.length)source='最近对话'
-      }catch{}
-    }
-    if(!messages.length&&!t.number&&row.chat){
-      if(row.chat.lastAsked&&!row.chat.lastAsked.startsWith('─'))messages.push({user:true,text:row.chat.lastAsked})
-      if(row.chat.lastSaid)messages.push({user:false,text:row.chat.lastSaid})
+    const [files,{messages,nodes},decision,history]=await Promise.all([
+      indexReports(row),detailContext(run,row,state.chats),
+      decisions.describe(row,state).catch(()=>({status:'blocked',note:'暂时无法核实问题，请刷新后重试。'})),
+      decisions.history(row).catch(()=>[])
+    ])
+    let source=messages.length?'最近对话':'事项记录'
+    if(!messages.length&&!t.number&&row.chat&&!row.chat.home){
+      if(row.chat.lastAsked&&!row.chat.lastAsked.startsWith('─'))messages.push({user:true,text:short(row.chat.lastAsked,2400),at:0})
+      if(row.chat.lastSaid&&row.chat.lastSaid!=='NO_REPLY')messages.push({user:false,text:short(row.chat.lastSaid,2400),at:0})
       source='最近消息'
     }
-    const events=(row.log||[]).slice(-160).map(e=>({...e,text:short(e.text,1050)}))
+    // Actor IDs are only for the worker's decision checks. Owner replies
+    // have no Bot IDs and Orca rejects even nested undefined fields.
+    const events=(row.log||[]).slice(-160).map(e=>({
+      id:e.id??null,at:e.at??0,i:e.i,r:e.r,user:e.user,dispatch:e.dispatch,text:short(e.text,2200),
+      ...(e.ask!=null&&{ask:e.ask}),...(e.answers!=null&&{answers:e.answers})
+    }))
     let bytes=0
-    const log=events.reverse().filter(e=>(bytes+=Buffer.byteLength(e.text))<340000).reverse()
-    return {id,files,source,messages:messages.slice(-36),log,nodes:t.nodes.map(({chat,...n})=>({...n,canOpen:!!chat})),
-      question:row.question||'',description:row.description||'',hasMore:(row.log?.length||0)>log.length}
+    const log=events.reverse().filter(e=>(bytes+=Buffer.byteLength(JSON.stringify(e)))<340000).reverse()
+    for(const n of nodes){
+      const src=t.nodes.find(x=>x.i===n.i&&x.r===n.r)
+      if(src?.workerCount)Object.assign(n,workerFields(src))
+    }
+    return {id,files,source,messages:messages.slice(-36),decision,history,log,nodes,
+      ...workerFields({...t,workers:row.workers}),
+      closeNote:safe(row.item?.closeNote,4000),closedAt:Number(row.item?.closedAt)||0,
+      question:safe(row.question),description:safe(row.description),hasMore:(row.log?.length||0)>log.length}
   }
   // A handoff to a new Bot chat requires a sender. Use only a dedicated, empty
   // terminal in the dashboard's own workspace. No command or input is sent to a shell.
@@ -318,33 +390,59 @@ export function createService(orca,run=call,home=os.homedir()) {
     recent.set(key,now)
     try {
       const receipt=await fn()
-      if(state)state.data.updated=0
+      if(state)state.data={...state.data,updated:0}
       return receipt
+    }catch(error){
+      // Validation failures are correctable. Ambiguous deliveries remain
+      // reserved in private storage even across restarts.
+      if(key.startsWith('decision|'))recent.delete(key)
+      throw error
     }finally{dispatching=false}
   }
-  async function create({bot,project,base,text}){
+  async function create({bot:requested,project,base,text}){
+    const bot='FeatureDev'
+    if(requested!==undefined&&requested!==bot)err('新需求只能派发给 FeatureDev。')
     if(!state)await sync()
-    const target=state.bots.find(b=>b.name===bot&&!b.paused)
-    if(!target)err('这个 Bot 当前不可用。')
+    // The Bot may have been renamed, duplicated or paused while the form was open.
+    const {bots}=await run(['bot','list'])
+    const targets=bots.filter(b=>b.name===bot&&!b.host)
+    if(targets.length!==1||targets[0].paused)err('请确认本机有且只有一个 FeatureDev，且未暂停。')
     const projectRow=state.projects.find(p=>p.id===project)
-    if(project&&!projectRow)err('目标仓库已变化，请重新选择。')
+    if(project&&!projectRow)err('目标项目已变化，请重新选择。')
     if(typeof base!=='string'||base.length>140||base&&(/[\s:~^?*\\[\x00-\x1f]/.test(base)||base.includes('..')||base.startsWith('-')))err('请检查基准分支名称。')
     const message=textOf(text)
     const body=message+(projectRow?'\n\n目标仓库：'+projectRow.name+'\n主仓路径：'+projectRow.path+'\n仓库 ID：'+projectRow.id+(base?'\n基准分支：'+base:''):'')
+    const instruction='本次通过 SDD Dashboard 跟进。需要我决定时，请在本聊天的同一事项上用「需要你」逐题列出问题、选项和推荐项。当前节点完成后，再单独询问是否进入下一节点。'
     const subject=Array.from(message.replace(/\s+/g,' ')).slice(0,62).join('')
     return once(['new',bot,body].join('\n'),async()=>{
       const before=new Set((await getChats(bot)).map(c=>c.id))
       const from=await senderHandle()
-      const receipt=await run(['orchestration','send','--from='+from,'--to=bot:'+bot,'--chat','new','--type','handoff','--subject='+subject,'--body-file','-'],body)
+      const receipt=await run(['orchestration','send','--from='+from,'--to=bot:'+bot,'--chat','new','--type','handoff','--full','--subject='+subject,'--body-file','-'],body+'\n\n'+instruction)
       const after=await getChats(bot).catch(()=>[])
       const fresh=after.filter(c=>!before.has(c.id)&&!c.home&&!c.closed)
-      const id=fresh.find(c=>JSON.stringify(receipt).includes(c.id)||c.title?.includes(subject))?.id||''
+      const messageId=receipt?.message?.id||receipt?.messageId||receipt?.id
+      const address=receipt?.message?.to_handle||receipt?.to_handle||receipt?.to
+      const target=receipt?.chatId||address?.match?.(/^orca_session_id:([\w-]+)$/)?.[1]
+      let id=target&&!before.has(target)&&/^[\w-]+$/.test(target)?target:''
+      if(!id&&messageId){
+        const matches=await mapLimit(fresh,3,async c=>{
+          const inbox=await run(inboxArgs(c.id)).catch(()=>null)
+          return inbox?.messages?.some(m=>m.id===messageId&&m.from_handle===from&&m.to_handle==='orca_session_id:'+c.id&&m.type==='handoff')?c.id:null
+        })
+        if(matches.filter(Boolean).length===1)id=matches.find(Boolean)
+      }
+      if(id){
+        const key=pendingKey(id)
+        submitted.add(key)
+        // A storage failure must not turn a delivered handoff into a retry.
+        await orca.storage?.set(key,Date.now()).catch(()=>{})
+      }
       return {accepted:true,chatId:id}
     })
   }
   async function reply({id,text}){
     const row=await get(id), t=row.t, message=textOf(text)
-    if(!t.chatId||t.closed||t.orphan||t.shared||t.state==='wait'||t.state==='stop')err('请在 Orca 原对话中核对并回复。')
+    if(!t.chatId||t.closed||t.orphan||t.shared||['wait','stop','cancel','unknown','interrupted'].includes(t.state))err('请在 Orca 原对话中核对并回复。')
     const chats=await getChats(t.owner)
     if(!chats.some(c=>c.id===t.chatId&&!c.closed))err('对话已关闭，请先在 Orca 中打开。')
     if(t.number){
@@ -361,12 +459,27 @@ export function createService(orca,run=call,home=os.homedir()) {
     'board.load':({force}={})=>sync(force===true),
     'board.open':openBoard,
     'task.detail':detail,
+    'decision.submit':async input=>{
+      if(!input||typeof input.id!=='string'||typeof input.token!=='string')err('请刷新问题后再提交。')
+      return once(['decision',input.id,input.token].join('|'),async()=>{
+        try{return await decisions.submit(input)}
+        finally{if(state)state.data={...state.data,updated:0}}
+      })
+    },
+    'task.logs':async({id,i,r})=>taskLogs(run,await get(id),state.chats,i,r),
     'task.previewDelete':cleanup.preview,
     'task.locateChat':cleanup.locate,
     'task.checkHistory':cleanup.checkHistory,
     'task.delete':cleanup.remove,
+    'tree.options':binding.options,
+    'tree.bind':binding.bind,
     'tree.open':openTree,
-    'report.read':async({id,file})=>readReport(await get(id),file),
+    'report.read':async({id,file})=>readReport(await verifiedTree(id),file),
+    'report.image':async({id,file,src})=>{
+      const row=await get(id)
+      if(!row.t.treeInstance||!(await treeList()).trees.some(w=>w.worktreeId===row.t.treeId&&instance(w)===row.t.treeInstance))err('工作树已变化，请刷新。')
+      return readReportImage(row.t.path,await reportPath(row,file),src)
+    },
     'chat.open':openChat,
     'chat.create':create,
     'chat.reply':reply

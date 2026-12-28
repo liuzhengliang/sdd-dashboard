@@ -4,11 +4,19 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>SDD Dashboard</title>
-<link rel="stylesheet" href="./styles.css"></head>
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./activity.css">
+<link rel="stylesheet" href="./decision.css">
+<link rel="stylesheet" href="./report-view.css"></head>
 <body data-mode="editor">
 <div id="app">
 <aside id="side" class="scroll" aria-label="主导航"></aside><div id="screenMask" data-act="navclose"></div>
 <main id="shell"><div class="content"><header id="top" class="topbar row between"></header><div id="main"></div></div></main>
 </div>
 <div id="layer"></div><div id="over"></div><div id="toast" aria-live="polite" class="alert"></div>
+<script src="./decision.js"></script>
+<script src="./activity.js"></script>
+<script src="./vendor/markdown-it.min.js"></script>
+<script src="./vendor/mermaid.min.js"></script>
+<script src="./report-view.js"></script>
 <script src="./dashboard.js"></script></body></html>

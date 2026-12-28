@@ -1,20 +1,56 @@
 # SDD Dashboard
 
-**在 Orca 里，从一条需求找到对应的 Bot、审查记录和 Git 工作树。**
+**在 Orca 的同一块看板里，发起需求、回答 Bot 的问题、查看代码工作树和交付结果。**
 
-SDD Dashboard is a local task board for Orca on macOS. It connects FeatureDev conversations, workflow stages and Git worktrees. The interface is in Simplified Chinese.
+SDD 指 Spec-Driven Development（规格驱动开发）。你在看板里说清楚要做什么、核对方案、决定是否继续。FeatureDev 负责派发，七个节点 Bot 负责各自的工作。每条需求有独立动态，可以回看某一次提问、某一轮审查和最后的交付记录。
 
-![SDD Dashboard 任务总览，使用示例数据](images/light.png)
+**v1.7.8** · macOS · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+
+![示例看板中九条需求对应的项目、工作树、当前节点和状态](images/light.png)
+
+## 三分钟看懂怎么用
+
+以“笔记列表按作者和标签筛选”为例。下图均由本版本界面使用模拟数据生成。阅读示例不触发任务，在你自己的项目里点击提交会向真实 Bot 发送消息。
+
+| 你想做什么 | 在哪里操作 | 接下来会看到什么 |
+| --- | --- | --- |
+| 提一个新需求 | 点 **新建需求**，填写描述、项目和基准分支 | 看板为 FeatureDev 新开聊天，建项后显示编号 |
+| 回答 Bot 的问题 | 点 **待我确认**，打开需求，点 **最新动态** | 可以单选、多选、自填或采用推荐，提交后回到原节点查看决定 |
+| 给原需求补一句话 | 在允许回复的动态底部输入补充内容 | 消息发回原聊天，继续跟进同一件事 |
+| 看谁在做、做到哪一步 | 点顶部常驻流程条的节点，再点 **详细日志** | 查看节点回执、Worker 状态、公开进度和工具记录 |
+| 审核设计或找代码 | 点 **产物** 或 **打开工作树** | 原地查看 Markdown 与 Mermaid 图，或进入对应 Git 工作区 |
+| 看返工前后发生了什么 | 在流程条切换轮次，比较 CR 与修订记录 | 前一轮的意见和新一轮的进展分开显示 |
+| 接着昨天的工作 | 搜索需求名、分支或工作树，再点 **最新动态** | 找到当前事项、已提交的选择、待办和已关联工作树 |
+
+### 新建需求
+
+在首页按 **⌘ K**。例如目标项目选 `notebook`，基准分支填 `main`。点击 **提交需求** 或按 **⌘ Enter**。接收人固定为 FeatureDev。
+
+> 笔记列表支持按作者和标签筛选。两个条件可以一起用，点击清空后恢复全部笔记，不改变原有可见范围。
+
+![在新建需求窗口填写描述、目标项目和基准分支](images/new.png)
+
+### 在同一页回答和追问
+
+Design 提问“清空筛选后，列表从哪里开始显示？”时，可以点 **采用推荐**，核对“回到第一页”后再点 **提交决定**。想加例外条件，展开 **自填或补充**。出现 **核对决定** 时，检查摘要后再点 **确认并提交**。提交这一组只回答当前问题。
+
+![设计节点待确认，推荐项已填入，等待用户提交](images/dark.png)
+
+开发过程中，底部出现 **回复 FeatureDev…** 时，可以直接补充“清空筛选时保留当前排序”。按 Enter 发送，Shift + Enter 换行。普通追问与待确认卡的提交分开处理。
+
+![在 TDD 进行中查看 Worker 并向 FeatureDev 补充验收点](images/reply.png)
+
+**继续阅读 [完整的八步示例](EXAMPLES.md)**，了解怎么审方案、看日志、处理 CR 退回、隔天接续和核对本地合并。想了解自动关联与清理边界，请看 [操作与数据说明](REFERENCE.md)。
 
 ## 安装
 
 需要 macOS、Git 和安装在 `/Applications/Orca.app` 的 Orca 1.4.321 或更新版本。插件使用 Orca 自带的命令行工具，无需单独安装 Node.js。
 
 1. 在 Orca 进入 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.3.2**。阅读权限提示，信任后安装并启用。
+2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.7.8**。阅读权限提示，信任后安装并启用。
 
    ```text
-   https://github.com/liuzhengliang/sdd-dashboard.git#v1.3.2
+   https://github.com/liuzhengliang/sdd-dashboard.git#v1.7.8
    ```
 
 3. 打开一个本地工作区，点击底部状态栏的 **SDD Dashboard**。也可以在命令面板搜索 **SDD Dashboard**，或点右侧栏的仪表盘图标。
@@ -39,32 +75,17 @@ SDD Dashboard is a local task board for Orca on macOS. It connects FeatureDev co
 | Knowledge | 知识库更新建议 |
 | Merge | 本地交付和合并预览 |
 
-每个名称需要唯一且大小写一致。缺失或重名的 Bot 会被跳过。只使用其中一个 Bot 时，可以查看它的独立聊天。完整流程依赖团队自己的编排规则。看板从事项、子聊天标题和评论中识别节点，例如 `FeatureDev: 事项12 · Design · 轮次1`。记录缺失或格式不同会影响显示。
+每个名称应唯一且大小写一致。看板依赖 Orca 事项和编排消息识别节点。请先配置 FeatureDev 的派发规则，让它为每个需求独立建项，用 `handoff` 交给节点，在需要选择时通过事项的「需要你」发出问题。节点用 `reply` 回复原消息。安装插件不会创建 Bot 或修改灵魂。团队如何生成工作树、选择模型、运行测试、审核和合并，由各 Bot 的配置与项目规范决定。
 
-## 日常操作
+## 数据与权限
 
-- **看进度**　选择一个任务，再点流程节点查看摘要、可见回复和事项记录。遇到 CR 退回，可切换轮次查看。历史轮次保留记录，产物预览读取当前工作树的文件。
-- **找代码**　点击工作树进入对应工作区，点「产物」查看工作树中 `.vibe/` 顶层的 Markdown 文件。单文件预览上限为 160 KB。
-- **发起开发**　选择「新建对话」，指定 Bot、项目和基准分支。发送会通过 Orca 发出真实消息，并按需在看板工作区创建一个独立的发件终端。Bot 可能据此执行操作。需要审批时，请到 Orca 原对话中确认。
-- **同步**　看板在前台时每 30 秒刷新，也可以手动刷新。打开弹窗或编辑追问时会暂停自动刷新。最多分析最近 120 个事项的完整节点记录，并读取最多 500 个本机工作区。
+插件以 Orca `trusted-worker` 方式运行，使用本机账户的文件权限。它使用 `workspace:read` 读取项目和工作区，使用 `workspace:write` 打开文件、工作树及发件终端，使用 `storage:own` 保存本机关联和防重复提交记录。通过本机 Orca CLI 读取事项、聊天、Worker 和工作树。提交的消息由所选 Bot 和模型服务处理。不要在问题中填写密钥。
 
-![深色模式下的看板，使用示例数据](images/dark.png)
+工作树移除可能导致未提交代码、本地文档和被忽略文件丢失。请先备份，再逐项核对。永久删除聊天仍需在 Orca 原生界面完成。详见 [清理说明](REFERENCE.md#删除任务)。
 
-## 权限和数据
+## 开发与自检
 
-插件采用 Orca 的 `trusted-worker` 执行方式。Node.js 工作进程以本机用户的权限运行。安装前请确认来源及代码可信。
-
-- `workspace:read` 读取项目和工作区信息。
-- `workspace:write` 在 Orca 中打开工作区、文件并执行相应操作。
-- `storage:own` 保存从看板移除的任务标识摘要和时间。
-
-看板通过本机 Orca CLI 读取事项、聊天和工作树，按需读取工作树中的产物。插件自身不收集使用数据。发给 Bot 的内容仍由用户在 Orca 中选择的智能体和服务处理。
-
-**清理工作树前请备份。** 移除工作树可能永久丢失未提交、未跟踪或被 Git 忽略的文件，包括本地文档。请逐项检查清理预览。默认保留本地分支，远程分支不受影响。永久删除聊天需要在 Orca 原生界面确认。关闭聊天会保留历史。
-
-## 开发和验证
-
-在仓库根目录使用 Node.js 22 或更新版本、Git 和 Orca CLI 执行以下命令。
+本仓库根目录就是插件目录，入口为 `orca-plugin.json` 和 `worker.mjs`。使用 Node.js 22 或更新版本、Git 与 Orca CLI。运行插件本身不要求安装 npm 依赖。
 
 ```sh
 node --test test/*.test.mjs
@@ -72,6 +93,6 @@ orca plugin validate .
 orca plugin check .
 ```
 
-测试使用模拟 Bot、模拟会话和临时 Git 仓库。截图中的任务和仓库均为演示数据。
+可选的浏览器回归测试需要 Playwright 和 Chromium，执行 `node --test browser-tests/*.mjs`。可用 `SDD_CHROME` 指定浏览器路径。测试默认使用模拟数据和临时目录。`SDD_REPORT` 可指定本地测试文档，`SDD_SHOTS` 可指定已有截图目录，请只使用示例数据。
 
-[MIT](LICENSE) · [liuzhengliang](https://github.com/liuzhengliang)
+作者 [liuzhengliang](https://github.com/liuzhengliang) · [MIT](LICENSE) · [第三方依赖及声明](vendor/NOTICES.txt)

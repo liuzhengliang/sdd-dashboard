@@ -100,10 +100,29 @@ async function inspectGit(w,main){
 }
 
 const linked=(item,w)=>item?.links?.some(l=>[l.ref,l.worktreeId,l.id,l.path].some(v=>v===w.worktreeId||v===w.path))
-const mentions=(row,w)=>[row.item?.description,...(row.log||[]).filter(e=>!e.user).map(e=>e.text)]
-  .some(text=>text?.split(/[\s，。；;）】"'\x60<>|]+/).some(part=>part===w.worktreeId||part.endsWith('：'+w.worktreeId)||part.endsWith(':'+w.worktreeId)||part.endsWith('='+w.worktreeId)))
 const itemNum=l=>l.number??l.itemNumber
-async function treePlan(row,state,blocked){
+const hasPeople=c=>!!(c?.shared||c?.groupId||c?.people?.length)
+const registered=(state,name)=>{
+  const matches=state.bots.filter(b=>b.name===name&&!b.host)
+  return matches.length===1&&matches[0].id||null
+}
+const usedBy=(r,id)=>r.t.chatId===id||r.item?.chat?.id===id||r.t.nodes.some(n=>n.chat===id)
+function uniqueRoot(row,state,prior){
+  const {t,item}=row
+  // A missing main chat normally makes the route uncertain. Only the final
+  // step of an already-verified native deletion may use its original binding.
+  const removed=item&&prior?.mode==='permanent'&&prior.uid===item.uid&&
+    prior.observed.get(t.chatId)?.botId===item.owner?.botId&&prior.cleared.has(t.chatId)&&
+    prior.cleared.size===prior.observed.size&&!state.chats.some(c=>c.id===t.chatId)
+  if(((t.shared||t.uncertain)&&!removed)||!uuid.test(t.chatId)||!TEAM.includes(t.owner)||!registered(state,t.owner)||
+    state.allRows.some(other=>other!==row&&(usedBy(other,t.chatId)||item&&
+      (other.item?.uid===item.uid||other.t.number===t.number))))return false
+  if(!item)return !t.number&&t.id==='c'+t.chatId&&row.chat?.id===t.chatId
+  return Number.isSafeInteger(t.number)&&t.number>0&&t.id==='i'+t.number&&item.number===t.number&&
+    !!item.uid&&Number.isSafeInteger(item.version)&&item.version>0&&item.chat?.id===t.chatId&&
+    item.owner?.name===t.owner&&item.owner.botId===registered(state,t.owner)&&!hasPeople(item)&&!hasPeople(item.chat)
+}
+async function treePlan(row,state,blocked,prior){
   const {t,item}=row
   if(!t.treeId){
     if(t.path&&await exists(t.path))blocked.push('原目录仍在，但无法核实 Orca 工作树，请先在 Orca 核对。')
@@ -112,14 +131,19 @@ async function treePlan(row,state,blocked){
   const matches=state.trees.filter(w=>w.worktreeId===t.treeId||w.path===t.path)
   const w=matches[0],main=state.trees.find(x=>x.isMainWorktree&&x.repoId===w?.repoId)
   const keep=reason=>({keep:reason,path:t.path,branch:t.branch})
-  if(matches.length!==1||!main||!item||w.isMainWorktree!==false||w.botHome||w.workspaceKind!=='git'||
-     w.bot!==t.owner||!w.repoId||w.worktreeId!==w.repoId+'::'+t.path||w.path!==t.path||
-     w.branch===main.branch||!w.worktreeInstanceId)return keep('无法核实任务独占的工作树，保留目录和分支。')
-  const links=w.linkedItems||[]
-  if(!linked(item,w)&&!links.some(l=>itemNum(l)===t.number)&&!mentions(row,w))
+  if(matches.length!==1||!main||!item||!uniqueRoot(row,state,prior)||w.isMainWorktree!==false||w.botHome||w.workspaceKind!=='git'||
+     w.bot!==t.owner||!w.repoId||w.worktreeId!==t.treeId||w.worktreeId!==w.repoId+'::'+t.path||w.path!==t.path||
+     w.branch===main.branch||w.branch!=='refs/heads/'+t.branch||!w.worktreeInstanceId)return keep('无法核实任务独占的工作树，保留目录和分支。')
+  const links=w.linkedItems||[],owner=w.botOwner
+  const created=owner?.how==='created'&&owner.botId===item.owner.botId&&owner.originChatSessionId===t.chatId
+  const native=created||linked(item,w)||links.some(l=>itemNum(l)===t.number)
+  if(t.treeProof==='comment')
+    return keep('已按事项中的 ID 自动关联。若需一并移除，请先到需求的「产物」页核对关联。')
+  if(t.treeInstance!==w.worktreeInstanceId||!(t.treeProof==='confirmed'||t.treeProof==='linked'&&native))
     return keep('缺少事项与工作树的明确关联，保留目录和分支。')
-  if(links.some(l=>itemNum(l)!==t.number)||state.allRows.some(r=>r!==row&&
-    (r.t.treeId===w.worktreeId||r.t.path===w.path||linked(r.item,w)||mentions(r,w))))
+  if(owner?.botId&&owner.botId!==item.owner.botId||owner?.originChatSessionId&&owner.originChatSessionId!==t.chatId||
+    links.some(l=>itemNum(l)!==t.number||l.uid&&l.uid!==item.uid)||state.allRows.some(r=>r!==row&&
+    (r.t.treeId===w.worktreeId||r.t.path===w.path||linked(r.item,w))))
     return keep('其他任务也引用了这棵工作树，保留目录和分支。')
   if(w.childWorktreeIds?.length||state.trees.some(x=>x.path.startsWith(w.path+'/')))blocked.push('工作树包含其他工作区，请先在 Orca 中核对。')
   if(w.agents.length||w.unverifiableTerminalCount)blocked.push('工作树仍有 Agent 或无法确认状态的终端，请先在 Orca 中关闭。')
@@ -134,27 +158,48 @@ async function treePlan(row,state,blocked){
   return {id:w.worktreeId,path:w.path,branch:t.branch,terminals,...gitInfo}
 }
 
-function chatPlan(row,state,blocked,mode){
+// A child can participate in multiple rounds. Each occurrence must have a
+// verified handoff to this Bot, with no thread shared by a different task.
+function verifiedChild(row,state,c){
   const {t}=row
-  const byId=new Map(state.chats.map(c=>[c.id,c]))
+  if(!row.item||t.owner!==TEAM[0])return false
+  const nodes=t.nodes.filter(n=>n.chat===c.id),ids=new Set()
+  for(const n of nodes){
+    if(n.verified!==true||!Number.isInteger(n.i)||n.i<0||TEAM[n.i+1]!==c.bot||
+       !Number.isSafeInteger(n.r)||n.r<1||!Array.isArray(n.dispatchIds)||!n.dispatchIds.length)return false
+    for(const id of n.dispatchIds){
+      if(typeof id!=='string'||!/^msg_[a-zA-Z0-9_-]+$/.test(id)||ids.has(id))return false
+      ids.add(id)
+    }
+  }
+  return ids.size>0&&!state.allRows.some(r=>r.t.nodes.some(n=>(r!==row||n.chat!==c.id)&&
+    n.dispatchIds?.some(id=>ids.has(id))))
+}
+function chatPlan(row,state,blocked,mode,prior){
+  const {t}=row
   const ids=new Set([t.chatId,...t.nodes.map(n=>n.chat)].filter(Boolean))
-  const childNo=c=>Number(c.title?.match(/^FeatureDev\s*[:：]\s*(?:事项\s*#?|#)\s*(\d+)\b/i)?.[1]||0)
-  if(t.owner==='FeatureDev'&&t.number)for(const c of state.chats)if(c.bot!=='FeatureDev'&&childNo(c)===t.number)ids.add(c.id)
   const chats=[]
-  const recorded=(r,id)=>r.log?.some(e=>!e.user&&e.text.includes(id))
+  const exclusive=uniqueRoot(row,state,prior)
+  if(!exclusive||t.nodes.some(n=>n.verified&&!n.chat))blocked.push('无法核实任务归属或会话不独占，保留聊天和工作树。')
   for(const id of [...ids].sort()){
-    const c=byId.get(id)
-    if(!c){
-      if(!t.number||id!==t.chatId)blocked.push('未找到原对话，请刷新核对。')
+    const matches=state.chats.filter(c=>c.id===id)
+    const c=matches[0],root=id===t.chatId
+    if(matches.length!==1){
+      if(!c&&mode==='permanent'&&prior?.cleared.has(id)&&prior.observed.has(id))continue
+      blocked.push('未找到唯一的原对话，请刷新核对。')
       continue
     }
-    const root=id===t.chatId,shared=state.allRows.some(r=>r!==row&&(r.t.chatId===id||r.t.nodes.some(n=>n.chat===id)||recorded(r,id)))
+    const shared=hasPeople(c)||state.allRows.some(r=>r!==row&&usedBy(r,id))
+    const valid=exclusive&&TEAM.includes(c.bot)&&registered(state,c.bot)&&(!c.botId||c.botId===registered(state,c.bot))&&uuid.test(id)&&
+      typeof c.home==='boolean'&&typeof c.closed==='boolean'&&(!c.kind||c.kind===(c.home?'home':'chat'))&&
+      (root?c.bot===t.owner&&!row.item?.chat?.gone&&
+        (!row.item?.chat?.kind||row.item.chat.kind===(c.home?'home':'chat')):verifiedChild(row,state,c))
+    if(root&&(!valid||shared))blocked.push('原对话归属不明确，请在 Orca 核对。')
     let keep=''
     if(c.home)keep=shared?'共用主聊天':'主聊天'
     else if(shared)keep='其他任务也在使用'
+    else if(!valid)keep='无法核实归属'
     else if(c.closed&&mode==='close')keep='已关闭'
-    else if(!TEAM.includes(c.bot)||!uuid.test(id)||c.home!==false||typeof c.closed!=='boolean'||
-      (root?c.bot!==t.owner:!t.number||t.owner!=='FeatureDev'||childNo(c)!==t.number||!recorded(row,id)))keep='无法核实归属'
     else if(['working','permission','waiting','blocked'].includes(state.agents.get(id)?.state))
       blocked.push(c.bot+' 仍在运行或等待回答，请先在原对话中处理。')
     chats.push({id,bot:c.bot,keep,closed:c.closed,at:c.lastActivityAt,title:c.title})
@@ -162,27 +207,45 @@ function chatPlan(row,state,blocked,mode){
   return chats
 }
 
-async function plan(state,id,mode){
+async function plan(state,id,mode,prior){
   const row=state.rows.get(id)
   if(!row||row.t.orphan)fail('任务已变化，请刷新后重试。')
   const {t,item}=row,blocked=[]
   if(state.incomplete)blocked.push('本机事项、对话或工作树记录不完整，请刷新后再试。')
-  if(t.number&&(!item?.uid||!Number.isSafeInteger(item.version)||(item.chat?.id||'')!==t.chatId))
-    blocked.push('无法核实事项版本或归属。')
+  if(row.busyWorkers)blocked.push('关联的 Worker 仍在执行或状态待核实，请先确认任务已停止。')
   const cancel=!!item&&!closed(item.status)
   if(cancel&&!['planned','waiting','needs_you','in_progress'].includes(item.status))blocked.push('请先在 Orca 确认事项状态。')
-  const chats=chatPlan(row,state,blocked,mode)
-  const historyBlocked=blocked.length>0
-  const tree=await treePlan(row,state,blocked)
+  const chats=chatPlan(row,state,blocked,mode,prior)
+  let historyBlocked=blocked.length>0
+  const tree=await treePlan(row,state,blocked,prior)
   const challenge=tree.dirty||tree.ignored?'删除 #'+String(t.number).padStart(3,'0'):''
-  const signature=hash([mode,id,t.title,t.owner,t.updated,t.phase,item?.uid,item?.version,item?.lastEventId,state.bots.map(b=>b.id),chats,tree,blocked,t.chatId])
+  const scope=hash([id,t.owner,item?.owner?.botId,item?.uid,t.chatId,t.treeProof,t.treeInstance,tree])
+  if(prior){
+    // Only a native removal verified on this panel may account for a missing
+    // chat. A refresh, a filtered roster or a reused path is not a receipt.
+    for(const chatId of prior.observed.keys()){
+      const stillTarget=chats.some(c=>c.id===chatId&&!c.keep)
+      if(prior.cleared.has(chatId)?state.chats.some(c=>c.id===chatId):!stillTarget){
+        blocked.push('聊天清单已变化，请重新检查。')
+        historyBlocked=true
+        break
+      }
+    }
+    if(prior.scope!==scope){
+      blocked.push('原对话或工作树已变化，请重新核对。')
+      historyBlocked=true
+    }
+  }
+  const evidence=t.nodes.map(n=>[n.i,n.r,n.chat,n.verified,n.dispatchIds])
+  const authority=hash([scope,evidence,state.bots.map(b=>[b.name,b.id])])
+  const signature=hash([authority,mode,t.title,t.updated,t.phase,item?.version,item?.lastEventId,chats,blocked])
   const {id:treeId,fingerprint,...summary}=tree
   const view={id,mode,title:t.title,number:t.number,tree:summary,cancel,blocked,historyBlocked,challenge,
     chats:chats.map(({bot,keep,title,closed},slot)=>({bot,keep,closed,slot,title:title?.slice(0,120)||''}))}
-  return {row,chats,tree,signature,view}
+  return {row,chats,tree,signature,scope,authority,view}
 }
 
-export function cleanupService({storage,run,fresh,locked,invalidate}){
+export function cleanupService({storage,run,fresh,locked,invalidate,forget}){
   const pending=new Map()
   let busy=false
   const key=ctx=>ctx?.panel?.id||'local'
@@ -206,10 +269,12 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
     sameBot(state.bots,target)
     const row=state.rows.get(ticket.id)
     if(state.incomplete||!row||row.item?.uid!==ticket.uid)fail('任务或聊天归属有变，请重新检查。')
-    const blocked=[]
-    const now=chatPlan(row,state,blocked,'permanent').find(c=>c.id===target.id)
-    if(!now||now.keep||now.bot!==target.bot||now.title!==target.title||now.closed!==target.closed||blocked.length)
+    const current=await plan(state,ticket.id,'permanent',ticket)
+    const now=current.chats.find(c=>c.id===target.id)
+    if(!now||now.keep||now.bot!==target.bot||now.title!==target.title||now.closed!==target.closed||current.view.historyBlocked)
       fail('这条聊天已变化或不可操作，请重新检查。')
+    if(now.id===row.t.chatId&&current.chats.some(c=>c.id!==now.id&&!c.keep))
+      fail('请先处理子 Bot 聊天，最后处理发起需求的聊天。')
     checkSignal(ctx)
     selected(input,ctx)
     if(busy||locked())fail('正在处理其他操作。')
@@ -231,6 +296,7 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
     sameBot(state.bots,target)
     if(state.incomplete||state.chats.some(c=>c.id===target.id))fail('聊天列表发生变化，请重新检查。')
     const row=state.rows.get(ticket.id)
+    if(row&&row.item?.uid===ticket.uid)ticket.cleared.add(target.id)
     return {present:false,taskPresent:!!row&&row.item?.uid===ticket.uid}
   }
   async function preview({id,mode='permanent',previousReview},ctx){
@@ -239,24 +305,25 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
     if(busy||locked())fail('正在处理其他操作，请稍后再试。')
     for(const [k,v] of pending)if(v.watchUntil<Date.now())pending.delete(k)
     const state=await fresh()
-    const {row,view,signature,chats}=await plan(state,id,mode)
+    const prior=pending.get(key(ctx))
+    const continuing=previousReview&&previousReview===prior?.review&&id===prior.id&&
+      prior.uid===state.rows.get(id)?.item?.uid&&mode==='permanent'&&!state.incomplete&&prior.watchUntil>=Date.now()
+    const {row,view,signature,scope,chats}=await plan(state,id,mode,continuing?prior:null)
     checkSignal(ctx)
     const targets=chats.map(c=>c.keep?null:{...c,botId:state.bots.find(b=>b.name===c.bot)?.id})
     const waiting=mode==='permanent'&&targets.some(Boolean)
     const token=view.blocked.length||waiting?'':randomUUID()
     const review=waiting&&!view.historyBlocked?randomUUID():''
     if(busy||locked())fail('正在处理其他操作，请稍后再试。')
-    const prior=pending.get(key(ctx))
-    const continuing=previousReview&&previousReview===prior?.review&&id===prior.id&&
-      prior.uid===row.item?.uid&&mode==='permanent'&&!state.incomplete
     const observed=new Map(continuing?prior.observed:[])
+    const cleared=new Set(continuing?prior.cleared:[])
     for(const c of targets)if(c)observed.set(c.id,{bot:c.bot,botId:c.botId})
     let verified=0
     for(const [chatId,entry] of observed){
       sameBot(state.bots,entry)
-      if(!state.chats.some(c=>c.id===chatId))verified++
+      if(cleared.has(chatId)&&!state.chats.some(c=>c.id===chatId))verified++
     }
-    pending.set(key(ctx),{token,signature,id,mode,targets,review,observed,uid:row.item?.uid,
+    pending.set(key(ctx),{token,signature,scope,id,mode,targets,review,observed,cleared,uid:row.item?.uid,
       until:Date.now()+120000,watchUntil:Date.now()+20*60000})
     return {...view,token,review,verified}
   }
@@ -270,7 +337,8 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
     const steps=[]
     // Worktree removal runs last, after item and chat status have been checked.
     try{
-      const p=await plan(await fresh(),id,mode),{tree,view,row}=p
+      const prior=mode==='permanent'?ticket:null
+      const p=await plan(await fresh(),id,mode,prior),{tree,view,row}=p
       if(p.signature!==ticket.signature||view.blocked.length||ticket.until<Date.now())fail('任务、会话或文件已有变化，请重新检查。')
       if(confirmation!==view.challenge||typeof branch!=='boolean'||branch&&!tree.id)fail('请核对删除范围和确认文字。')
       if(mode==='permanent'&&p.chats.some(c=>!c.keep))fail('仍有聊天待你在 Orca 中删除。')
@@ -286,8 +354,8 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
       }
       const close=p.chats.filter(c=>!c.keep)
       if(view.cancel){
-        const after=await plan(await fresh(),id,mode)
-        if(after.view.blocked.length||after.view.cancel||after.row.item?.uid!==item.uid||hash(after.tree)!==hash(tree)||
+        const after=await plan(await fresh(),id,mode,prior)
+        if(after.view.blocked.length||after.view.cancel||after.authority!==p.authority||
            hash(after.chats.map(c=>[c.id,c.keep]))!==hash(p.chats.map(c=>[c.id,c.keep])))
           fail('取消事项后关联内容有变，请重新检查。')
       }
@@ -301,9 +369,9 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
         steps.push('已关闭 '+bot+' 对话')
       }
       // Recheck the exact instance and Git state after closing chats. The UI never supplies a path.
-      const latest=await plan(await fresh(),id,mode)
-      if(latest.view.blocked.length||latest.view.cancel||latest.row.item?.uid!==item?.uid||
-         hash(latest.tree)!==hash(tree)||latest.chats.some(c=>!c.keep||close.some(a=>a.id===c.id)&&c.keep!=='已关闭')||
+      const latest=await plan(await fresh(),id,mode,prior)
+      if(latest.view.blocked.length||latest.view.cancel||latest.authority!==p.authority||
+         latest.chats.some(c=>!c.keep||close.some(a=>a.id===c.id)&&c.keep!=='已关闭')||
          hash(latest.chats.map(c=>c.id))!==hash(p.chats.map(c=>c.id)))fail('任务或工作树状态有变，请重新检查。')
       checkSignal(ctx)
       if(tree.id){
@@ -321,6 +389,7 @@ export function cleanupService({storage,run,fresh,locked,invalidate}){
       const marker=removalKey(latest.row)
       await storage.set(marker,Date.now())
       if(!(await removedKeys(storage)).has(marker))fail('无法保存看板移除记录。')
+      try{await forget?.(latest.row)}catch{steps.push('看板关联记录未能清除，请刷新核对。')}
       return {id,steps,closed:close.length}
     }catch(e){
       fail((steps.length?steps.join('，')+'。':'')+'任务仍保留在看板中。'+e.message)

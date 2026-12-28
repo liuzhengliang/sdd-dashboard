@@ -1,0 +1,210 @@
+/* Unified activity in both the editor and the narrow panel. */
+#layer .activityDrawer{width:min(840px,100%);--gutter:24px;--wash:color-mix(in srgb,var(--paper) 64%,var(--canvas));--edge:color-mix(in srgb,var(--line) 78%,var(--paper));--select:#6153dc;--tint:#f2efff}
+html[data-skin=dark] #layer .activityDrawer{--wash:color-mix(in srgb,var(--paper) 52%,var(--canvas));--select:#bcbcf7;--tint:color-mix(in srgb,#9591ef 10%,var(--paper))}
+#layer .activityDrawer .drhead{padding:10px var(--gutter) 12px;border-bottom:1px solid var(--line2)}
+.activityDrawer .drawTop{gap:12px}
+.activityDrawer .drawerTools button.action{border:none;background:var(--subtle);box-shadow:none}
+.activityDrawer .drawerTools button.action:hover{background:var(--pale)}
+.feedTitle{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:10px}
+#layer .feedTitle h2{display:block;margin:0;font-size:18px;font-weight:640;min-width:0}
+.activityDrawer .feedTitle .metas{flex:0 1 auto;min-width:0;max-width:50%;margin:0;gap:7px;font-size:12px}
+.feedTitle .repeat{display:none}
+.feedTitle button:disabled{opacity:.8}
+.flowStrip{flex:none;padding:11px var(--gutter) 12px;background:var(--paper);border-bottom:1px solid var(--line)}
+.flowLabel,.feedFooter,.feedStart,.delivery header,.transfer,.talkAuthor,.outputs,.logButton,.finishNote,.logHeading,.record header,.toolGroup summary,.returnInfo,.pending h4{display:flex;align-items:center;gap:8px}
+.flowLabel{font-size:12px;color:var(--mut);gap:10px;margin:0 0 8px}
+.flowLabel strong{font-size:13px;color:var(--ink);font-weight:620}
+.flowLabel select{padding:1px 3px;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:5px}
+.flowLabel button{margin-left:auto;display:flex;align-items:center;gap:4px}
+.flowLabel button:hover{color:var(--ink)}
+.flowSteps{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.flowSteps.solo{grid-template-columns:1fr}
+.flowSteps button{min-width:0;border:1px solid var(--edge);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;border-radius:8px;padding:8px 1px;background:var(--paper);box-shadow:none}
+.flowSteps.solo button{flex-direction:row;gap:12px}
+.flowSteps button:disabled{opacity:1;color:var(--faint);background:var(--soft);cursor:default;border-color:transparent}
+.flowSteps button:enabled:hover{background:var(--subtle)}
+.flowSteps button[aria-current=step]{border-color:color-mix(in srgb,var(--select) 62%,var(--paper));background:var(--tint)}
+.flowSteps b{display:flex;gap:4px;align-items:center;justify-content:center;font-size:12px;font-weight:590;line-height:1.25}
+#layer .flowSteps .pill{font-size:11px;line-height:1.3;font-weight:500;background:none;padding:0;gap:4px}
+.activityScroll,.logScroll{overflow:auto;overscroll-behavior:contain;min-height:0;flex:1}
+.activityScroll{background:var(--wash);outline-offset:-3px}
+.activityList{padding:18px var(--gutter) 26px;overflow-wrap:anywhere;line-height:1.65;font-size:13.5px;user-select:text}
+.activityList time,.logScroll time{font-size:11.5px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
+.feedStart,.transfer,.introInfo,.subTalk summary,.finishNote,.returnInfo{font-size:12.5px;color:var(--mut)}
+.feedStart{padding:0 1px}
+.feedStart b,.transfer b,.finishNote strong{font-weight:590;color:var(--ink)}
+.introInfo{margin:2px 0 0 32px}
+.introInfo p,.pending p{white-space:pre-wrap;margin:6px 0 0}
+.activityList summary,.toolGroup summary{cursor:pointer;list-style:none}
+.activityList summary::-webkit-details-marker,.toolGroup summary::-webkit-details-marker{display:none}
+.activityList summary{width:fit-content;display:flex;gap:6px;align-items:center}
+.activityList summary:hover{color:var(--ink)}
+.activityList details[open]>summary .ic:last-child,.toolGroup[open]>summary .ic:last-child{transform:rotate(180deg)}
+.transfer{position:relative;padding:12px 5px;gap:9px}
+.transfer>.ic{color:var(--faint)}
+.delivery{background:var(--paper);border:1px solid var(--edge);border-radius:12px;padding:16px 19px 17px}
+.delivery header{gap:9px;flex-wrap:wrap;line-height:1.3}
+.delivery header>strong{font-size:15px;font-weight:635;letter-spacing:-.015em}
+.roleName,.talkAuthor{color:var(--mut);font-size:12px}
+.whoIcon{display:flex;align-items:center;justify-content:center;width:28px;height:28px;background:var(--subtle);color:var(--ink);border-radius:8px}
+html[data-skin=light] .whoIcon{background:transparent}
+#layer .delivery .pill{font-size:11.5px;gap:4px;padding:3px 6px;border-radius:5px;font-weight:530}
+.logButton{margin-left:auto;font-size:12px;gap:5px;padding:4px 8px;white-space:nowrap;font-weight:520;border:1px solid var(--edge);background:var(--paper);border-radius:6px;color:var(--mut);line-height:1.45}
+.logButton:hover{color:var(--ink);background:var(--subtle);border-color:var(--line)}
+.deliveryBody{margin:11px 0 0 37px}
+.deliveryBody>*+*{margin-top:13px}
+.deliveryBody h4,.outputs>b{font-size:13px;font-weight:615;line-height:1.55;letter-spacing:0}
+.outputs{gap:9px;flex-wrap:wrap}
+.outputs button{display:flex;gap:5px;align-items:center;max-width:100%;padding:4px 7px;border-radius:6px;font:12px/1.4 var(--mono);background:var(--subtle);color:var(--ink)}
+.outputs button:hover{color:var(--select);background:var(--tint)}
+.pending ol{margin-top:5px;padding-left:18px}
+.pendingNode{color:var(--orange);font-size:12px;white-space:nowrap}
+.publicBody{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);line-height:1.68}
+.publicReply h4,.stageComments h4{color:var(--mut);margin-bottom:5px;font-size:12px;font-weight:560}
+.longPublic{display:flex;flex-direction:column-reverse}
+.longPublic details:not([open])+.publicBody{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
+.longPublic summary,.priorReplies summary{margin-top:6px;font-size:12px;color:var(--select)}
+.longPublic details:not([open]) summary span+span,.longPublic details[open] summary span:first-child{display:none}
+.priorReplies>div,.stageComments,.activityList>.subTalk{margin-top:12px;border-top:1px solid var(--line2);padding-top:9px}
+.priorReplies>div{font-size:13px}
+.priorReplies .publicBody{color:var(--mut)}
+.stageComments .talkLine{border:none;padding:0;margin-top:5px}
+.stageComments .talkLine.isUser{background:none}
+.stageComments .talkAuthor{margin-bottom:1px}
+.stageComments .subTalk{border:none;padding-top:0}
+.stageComments .publicBody{font-size:13px}
+.decisions dl{margin-top:6px;border:1px solid var(--line2);border-radius:8px;background:var(--soft)}
+.decisions dl>div{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:7px 11px;line-height:1.55;font-size:13px}
+.decisions dl>div+div{border-top:1px solid var(--line2)}
+.decisions dt{color:var(--mut)}
+.decisions dd{display:flex;align-items:flex-start;gap:5px;font-weight:535;white-space:pre-line}
+.decisions dd .ic{color:var(--green);margin-top:3px;stroke-width:2.3}
+.subTalk{border-top:1px solid var(--line2);padding-top:11px}
+.talkLine{margin-top:12px;padding:13px 16px;background:var(--paper);border:1px solid var(--edge);border-radius:10px;white-space:pre-wrap}
+.subTalk .talkLine{padding:7px 0 0;border:none}
+.talkAuthor{gap:6px;font-weight:580;margin-bottom:6px}
+.talkLine.isUser{background:var(--tint);border-color:transparent}
+.coordinatorSummary{margin-top:12px;border:1px solid var(--line2);border-radius:9px;background:var(--paper)}
+.coordinatorSummary>summary{width:100%;padding:9px 13px;color:var(--mut);font-size:12.5px;gap:8px;border-radius:inherit}
+.coordinatorSummary>summary:hover{background:var(--subtle)}
+.coordinatorSummary>summary strong{font-weight:560;margin-right:auto}
+.coordinatorSummary>.publicBody{padding:3px 14px 13px}
+.coordinatorSummary>.subTalk{margin:0 14px;padding:9px 0}
+.activityList:has(> #answer){padding-bottom:12px}
+.activityList>#answer{margin-top:12px}
+.roundNote,.returnInfo{color:var(--orange);margin:12px 0}
+.pending{background:var(--peach);padding:13px 16px;border-radius:9px;margin-top:14px}
+.pending h4{color:var(--orange)}
+.pending li{margin-top:10px}
+.askChoice{margin-top:5px;color:var(--mut);font-size:12.5px}
+.finishNote{border-top:1px solid var(--line);padding:14px 2px 0;margin-top:19px;align-items:flex-start}
+.finishNote .ic{color:var(--green);margin-top:1px}
+.finishNote p{margin-top:5px}
+.feedFooter{padding:10px var(--gutter);border-top:1px solid var(--line);flex:none;justify-content:space-between;color:var(--mut);font-size:12px}
+#layer .feedFooter .action{flex:none;height:31px;font-size:12px;padding:0 9px;gap:5px}
+.replyLine{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:4px 5px 4px 12px;border:1px solid var(--line);border-radius:10px}
+.replyLine:focus-within{border-color:var(--select)}
+.replyLine textarea{height:25px;line-height:21px;min-width:0;flex:1;font-size:13px;resize:none;border:none;background:none;color:var(--ink);outline:none}
+.replyLine textarea:focus{height:65px}
+#layer .replyLine .action{width:29px;padding:0;height:28px;justify-content:center}
+.logModal.modal{width:min(760px,100%);height:min(840px,92dvh);overflow:hidden}
+.logHeading{padding:16px 22px;gap:10px}
+.logHeading h2{font-size:17px;margin-bottom:3px}
+.logHeading .action{flex:none;height:30px;font-size:12px}
+#logFilters{display:flex;gap:6px;flex-wrap:wrap;padding:0 22px 12px;border-bottom:1px solid var(--line2)}
+#logFilters button{border-radius:6px;padding:5px 10px;color:var(--mut);font-size:12px;font-weight:530}
+#logFilters button[aria-pressed=true],#logFilters button:hover:enabled{background:var(--subtle);color:var(--ink)}
+.logScroll{padding:0 23px 25px;overflow-wrap:anywhere;user-select:text}
+.logScroll [hidden]{display:none}
+.logInfo{color:var(--mut);font-size:12px;line-height:1.65;margin:12px 0}
+.logInfo strong{display:block;font-weight:500;color:var(--orange)}
+.record{display:flex;gap:11px;padding:14px 0;border-top:1px solid var(--line2);font-size:13px}
+.record>span{flex:none;margin-top:2px;color:var(--mut)}
+.record>div{flex:1;min-width:0}
+.recordText{line-height:1.72;white-space:pre-wrap;margin-top:6px}
+.logScroll h3{padding:12px 0;font-size:14px}
+.toolGroup{border-radius:8px;font-size:12px;margin:4px 0 12px;background:var(--subtle)}
+.toolGroup summary{padding:11px;white-space:nowrap}
+.toolGroup summary span{color:var(--mut);flex:1}
+.toolGroup em,.toolGroup .bad{color:var(--red);font-style:normal}
+.toolGroup ol{margin:0 10px 0 36px;padding:0 0 8px}
+.toolGroup li{padding:5px 0;border-top:1px solid var(--line);color:var(--mut)}
+.toolGroup li span{float:right}
+.toolGroup code,.activityList code,.logScroll code{font:12px/1.55 var(--mono);color:var(--ink)}
+@media(max-width:760px){
+ #layer .activityDrawer{--gutter:16px}
+ .flowSteps{gap:4px}
+ .flowSteps b{font-size:11.5px;gap:2px}
+ .flowSteps b .ic{display:none}
+ .delivery{padding:14px}
+ .activityDrawer .feedTitle .metas{max-width:46%}
+}
+@media(max-width:590px){
+ .flowSteps{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .flowSteps button{padding:5px 1px;gap:3px}
+ .flowSteps.solo{grid-template-columns:1fr}
+ .feedTitle .metas,.roleName{display:none}
+ #layer .activityDrawer{--gutter:12px}
+ #layer .activityDrawer .drhead{padding-block:7px}
+ .feedTitle{margin-top:6px}
+ #layer .feedTitle h2{font-size:16px}
+ .activityDrawer .drawTop{gap:5px}
+ .flowStrip{padding-block:8px}
+ .flowLabel{margin-bottom:6px}
+ .deliveryBody{margin-left:0}
+ .delivery header{gap:6px}
+ .decisions dl>div{grid-template-columns:1fr;gap:2px}
+ .logHeading,.logScroll,#logFilters{padding-inline:13px}
+ .logHeading .action{padding-inline:7px}
+ #logFilters button{padding:5px 6px}
+ .activityList{font-size:13px;padding-top:12px}
+ .delivery{padding:12px}
+ .feedStart,.transfer{font-size:12px;gap:5px}
+ .logButton{padding-inline:5px}
+}
+@media(max-width:455px){
+ .delivery header time,.feedStart time,.finishNote time{display:none}
+ .activityDrawer .drawerTools .folder-label,.activityDrawer .way span{display:none}
+ .activityDrawer .drawTop .drawerMeta .idt{display:none}
+ .flowLabel{gap:6px;font-size:11px;flex-wrap:wrap}
+ .flowLabel:has(.pendingNode)>span{display:none}
+ .delivery header>strong{font-size:13px}
+ .logHeading .botface,.logHeading>.ic{display:none}
+ #layer .feedFooter .action .ic:last-child{display:none}
+}
+@media(max-width:360px){
+ .activityDrawer .drawTop .drawerMeta,.flowLabel>span,.whoIcon,.logButton .ic{display:none}
+ .flowSteps b{font-size:10px}
+ .flowSteps .pill .ic{display:none}
+ .feedStart .roleGlyph,.feedStart .botface{display:none}
+ #layer .activityDrawer{--gutter:8px}
+}
+@media(max-height:540px){
+ .flowStrip{padding-block:5px}
+ .flowSteps button{gap:2px;padding:3px 1px}
+ .feedFooter{padding-block:5px}
+ .feedTitle{display:none}
+ .activityDrawer .drawTop{max-height:28px}
+ .flowLabel{margin-bottom:4px}
+}
+
+/* The worker lifecycle is separate from the Bot's public notes and receipt. */
+.workerGroup{color:var(--ink);background:var(--subtle);border-radius:8px;font-size:12px;min-width:0}
+.activityList .workerGroup>summary,.logScroll .workerGroup>summary{display:flex;gap:7px;align-items:center;flex-wrap:wrap;width:100%;padding:8px 10px;list-style:none;cursor:pointer}
+.workerGroup summary::-webkit-details-marker{display:none}
+.workerGroup summary>.ic:last-child,.workerLine time{margin-left:auto;color:var(--mut)}
+.workerGroup[open] summary>.ic:last-child{transform:rotate(180deg)}
+.workerGroup small,.workerRefs{color:var(--mut);font-size:12px}
+.workerGroup ul{list-style:none;padding:0 10px;margin:0}
+.workerGroup li{border-top:1px solid var(--line);padding:9px 0}
+.workerLine,.publicProgress h4{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.workerLine time{white-space:normal;max-width:100%}
+.workerRefs{margin-top:4px;overflow-wrap:anywhere}
+.workerRefs code{font:11.5px/1.6 var(--mono);user-select:all}
+.workerStatus{display:inline-flex;align-items:center;gap:5px;font-weight:560;color:var(--mut)}
+.workerStatus:before{display:inline-block;content:'';width:6px;height:6px;border-radius:100%;background:currentColor}
+.workerStatus.run{color:var(--blue)}.workerStatus.done{color:var(--green)}
+.workerStatus.wait,.workerStatus.queued,.pill.review{color:var(--orange)}
+.workerStatus.stop{color:var(--red)}
+.publicProgress .publicBody{font-size:13px;color:var(--mut)}
+.logScroll .workerGroup,.activityList>.workerGroup{margin:10px 0}

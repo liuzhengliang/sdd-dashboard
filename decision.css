@@ -1,0 +1,82 @@
+/* One pending card at the end of the feed. Only the controls stay fixed. */
+.decisionBox{margin-top:16px;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:10px;overflow:hidden;background:var(--paper)}
+.answerHeading,.barLine,.answerProgress,.askTitle,.choiceRow,.confirmAnswers>p{display:flex;align-items:center;gap:8px}
+.answerHeading{padding:10px 15px;background:var(--peach);color:var(--orange);font-size:13px}
+.answerHeading strong,.askTitle strong,.confirmAnswers dd{font-weight:610}
+.answerHeading span,.answerHeading time{margin-left:auto;font-size:12px}
+.decisionBox.received .answerHeading{background:var(--tint);color:var(--select)}
+.decisionContext,.fallbackAsk{padding:12px 15px;font-size:13px;color:var(--mut);white-space:pre-wrap;line-height:1.65}
+.fallbackAsk{color:var(--ink);padding-top:0}
+.decisionContext+#decisionForm{border-top:1px solid var(--line2)}
+.answerField{min-width:0;margin:0;border:0;padding:15px}
+.answerField+.answerField{border-top:1px solid var(--line2)}
+.askTitle{align-items:flex-start;line-height:1.55;font-size:14px;gap:9px}
+.itemNo{display:grid;place-items:center;flex:0 0 21px;height:21px;background:var(--subtle);color:var(--mut);font-size:12px;font-weight:560;border-radius:6px;font-variant-numeric:tabular-nums}
+.hasPick .itemNo{background:var(--mint);color:var(--green)}
+.askTitle em,.choiceRow em{font-size:11px;font-style:normal;border-radius:4px;padding:1px 5px;font-weight:520;white-space:nowrap;vertical-align:1px}
+.askTitle em{color:var(--select);background:var(--tint)}
+.clearPick{font-size:12px;color:var(--mut);margin-left:auto;flex:none;line-height:21px}
+.clearPick:hover,.answerProgress:hover,.answerOptions summary:hover{color:var(--select)}
+.answerOptions{display:grid;gap:6px;margin:10px 0 0 30px}
+.choiceRow{align-items:flex-start;gap:10px;cursor:pointer;background:var(--wash);border:1px solid transparent;border-radius:8px;padding:9px 11px;line-height:1.55;font-size:13px}
+.choiceRow:hover{background:var(--subtle);border-color:var(--line)}
+.choiceRow:has(:checked){background:var(--tint);border-color:color-mix(in srgb,var(--select) 60%,transparent)}
+.choiceRow:has(:focus-visible){outline:2px solid var(--select);outline-offset:1px}
+.choiceRow input{appearance:none;display:grid;place-content:center;flex:none;width:15px;height:15px;border-radius:50%;margin:2.5px 0 0;border:1.4px solid var(--faint);cursor:pointer;background:var(--paper)}
+.choiceRow input:focus-visible{outline:none}
+.choiceRow input[type=checkbox]{border-radius:4px}
+.choiceRow input:checked{background:var(--select);border-color:var(--select)}
+.choiceRow input:checked:before{content:"";width:6px;height:6px;background:var(--paper);border-radius:50%}
+.choiceRow input[type=checkbox]:checked:before{width:4px;height:8px;border:solid var(--paper);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg);border-radius:0;background:none}
+.choiceRow strong{font-weight:545}
+.choiceRow em{background:var(--mint);color:var(--green);margin-left:7px}
+.choiceRow small{display:block;margin-top:3px;color:var(--mut);font-size:12.5px;line-height:1.55;white-space:pre-wrap}
+.answerOptions summary{font-size:12px;color:var(--mut);padding:3px 0 0}
+.answerOptions details[open] .ic{transform:rotate(45deg)}
+.answerOptions details input{margin-top:7px}
+.answerOptions input[type=text]{width:100%;min-width:0;padding:9px 11px;border:1px solid var(--line);background:var(--paper);font-size:13px;border-radius:7px;line-height:1.4}
+.answerOptions input[type=text]:focus{outline:0;border-color:var(--select)}
+#decisionForm[aria-busy=true]{opacity:.7;pointer-events:none}
+.decisionBar{flex-wrap:wrap;row-gap:6px;background:var(--paper)}
+.barLine{width:100%;gap:9px}
+.answerProgress{white-space:nowrap;font-size:12px;line-height:1.6;gap:4px;color:var(--mut);font-variant-numeric:tabular-nums}
+.answerError{font-size:12.5px;color:var(--red);padding-bottom:2px;overflow-wrap:anywhere}
+.answerError[hidden],.clearPick[hidden]{display:none}
+.decisionBar .fallbackChat{color:var(--mut);border:1px solid var(--line);border-radius:7px;height:30px;width:30px}
+#layer .decisionBar button:disabled{opacity:.5;cursor:default}
+.decisions.unverified dd .ic{color:var(--mut)}
+.modal.decisionReview{width:min(520px,100%);overflow:hidden}
+.decisionReview .dialogTop{padding-bottom:12px}
+.confirmAnswers{min-height:0;overflow:auto;overflow-wrap:anywhere;padding:2px 24px 18px}
+.confirmAnswers>p{background:var(--peach);color:var(--orange);padding:10px 12px;border-radius:8px;font-size:12.5px;line-height:1.65}
+.confirmAnswers dl>div{padding:11px 0;font-size:13.5px;line-height:1.6}
+.confirmAnswers dl>div+div{border-top:1px solid var(--line2)}
+.confirmAnswers dt{color:var(--mut);font-size:13px}
+.confirmAnswers dd{margin-top:3px}
+.confirmAnswers dd.mut{font-weight:400;font-size:12px}
+.decisionReview .drawerFooter{flex:none;justify-content:flex-end;gap:10px}
+@media(max-width:590px){
+ .answerField,.answerHeading,.decisionContext,.fallbackAsk{padding:10px 11px}
+ .answerOptions{margin-left:0}
+ .askTitle{font-size:13px;gap:7px}
+ .choiceRow{padding:8px 9px;gap:8px}
+ .choiceRow small{font-size:12px}
+ .answerHeading{font-size:12.5px}
+ .barLine{gap:6px}
+ .confirmAnswers{padding-inline:16px}
+ .decisionBar>.grow{flex:1 1 110px}
+}
+@media(max-width:410px){
+ .decisionBar .fallbackChat,.answerProgress .ic{display:none}
+ #layer .decisionBar .barLine .action{padding-inline:7px}
+ .barLine{gap:4px}
+ .answerProgress{font-size:11.5px}
+ .decisionBar button[data-act=submitAnswers] .ic{display:none}
+}
+@media(max-height:435px){.modal.decisionReview{overflow:auto}.confirmAnswers{flex:none}}
+.justSent{padding:0 15px 13px;font-size:12.5px}
+.justSent summary,.justSent span{color:var(--mut)}
+.justSent div{margin-top:7px}
+.justSent span{margin-right:10px}
+.barMessage{font-size:12px;color:var(--mut);text-align:right;margin-right:5px}
+@media(max-width:610px){.barMessage{font-size:0;margin-right:0}}
