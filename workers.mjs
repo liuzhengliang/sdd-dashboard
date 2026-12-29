@@ -116,6 +116,7 @@ function attach(holder,group,standalone){
   if(!workerState||workerState==='unknown'&&holder.state==='run'||holder.replyAt||(!standalone&&['wait','interrupted','stop','cancel','replied','done'].includes(holder.state)))return
   if(standalone&&['wait','stop','cancel','interrupted'].includes(holder.state))return
   holder.state=workerState==='done'?'review':workerState==='queued'?'run':workerState
+  holder.reason='worker'
 }
 
 // A nested worker inherits its root dispatch's round even if it starts later.

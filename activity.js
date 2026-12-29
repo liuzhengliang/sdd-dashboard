@@ -5,6 +5,7 @@ function activityHeader(t,d){
  return `<header class="drhead">
   <div class="row drawTop">${navigation(true)}<div class="row drawerMeta"><span class="idt focusnumber">${num(t)}</span>${pill(t.state)}</div>
   <div class="row drawerTools">
+   ${t.owner==='FeatureDev'&&(t.number||t.pendingRequirement)?`<button class="action diagnose" ${cmd('diagnose',t)} aria-label="诊断日志" title="诊断日志">${I('pulse',16)}<span>诊断</span></button>`:''}
    <button class="action" data-act="tab" data-val="${showFiles?'feed':'files'}">${I(showFiles?'history':'paper',15)}${showFiles?'动态':'产物'+(details?.files?.length?' '+details.files.length:'')}</button>
    ${treeAction(t,true)}${trash(t)}${tool('closeDrawer','close','关闭任务')}</div></div>
   <div class="feedTitle"><h2 id="taskname" class="cut" title="${esc(t.title)}">${esc(t.title)}</h2>${repoLine(t)}</div>
@@ -24,7 +25,7 @@ function flowStrip(t,d,nodes){
  const pending=t.uncertain&&d.round===t.round
  return `<section class="flowStrip">
  <div class="flowLabel"><strong>${t.single?'独立对话':'执行流程'}</strong>${t.single?'':`<span>${rounds.length>1?'本轮':''}已派发 ${nodes.length} / ${steps.length}</span>`}
- ${pending?'<small class="pendingNode" title="无法核实当前节点，保留已关联的记录。">节点待核实</small>':''}
+ ${pending?`<button class="pendingNode" ${cmd('diagnose',t)} title="查看诊断日志">节点待核实 ${I('right',12)}</button>`:''}
  ${rounds.length>1?`<select id="round" aria-label="执行轮次">${rounds.map(r=>choice(r,'第 '+r+' 轮',d.round)).join('')}</select>`:''}
  <button data-act="latest" title="跳到本轮最后一条动态">最新动态 ${I('down',14)}</button></div>
  <nav class="flowSteps ${t.single?'solo':''}" aria-label="执行流程">${steps.map(i=>{
@@ -32,7 +33,7 @@ function flowStrip(t,d,nodes){
    const inherited=record&&record.r!==d.round
    const label=stages[i]+' · '+cn[i]+' · '+dataStatus[s][0]
    const hint=inherited?'，查看第 '+record.r+' 轮动态':s==='replied'?'，仅表示收到回复':s==='done'&&!record?'，暂无执行记录':''
-   return `<button data-act="step" data-step="${i}" title="${label+hint}" aria-label="${label}${inherited?hint:record?'，跳到动态':''}" ${record?'data-round="'+record.r+'"':'disabled'}>
+   return `<button data-act="step" data-step="${i}" data-state="${s}" title="${label+hint}" aria-label="${label}${inherited?hint:record?'，跳到动态':''}" ${record?'data-round="'+record.r+'"':'disabled'}>
     <b>${I(stages[i],15)}${stages[i]}</b>${pill(s)}</button>`
  }).join('')}</nav></section>`
 }

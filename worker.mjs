@@ -2,6 +2,8 @@ import {fileURLToPath} from 'node:url'
 import {createWorkerTracker,attachWorkers} from './workers.mjs'
 import {readReportImage} from './report-images.mjs'
 import {createDecisions} from './decisions.mjs'
+import {createDiagnostics} from './diagnostics.mjs'
+import {createProfiler,processStart,processEnd} from './performance.mjs'
 import {evidenceStore,inboxArgs} from './evidence.mjs'
 import {treeLinks as makeLinks,treeService,instance} from './tree-links.mjs'
 import {execFile} from 'node:child_process'
@@ -35,7 +37,7 @@ export function parseResponse(args,e,stdout,stderr=''){
   const fallback=e?.killed?'Orca 响应超时，请刷新核对。':e?.code==='ENOENT'?'找不到本机 Orca 命令。':
     ['ECONNREFUSED','runtime_unavailable'].includes(e?.code||r?.error?.code)?'暂时无法连接本机 Orca。':
     'Orca 未返回可核实的操作结果，请刷新后核对。'
-  err(short(safe(r?.error?.message||fallback),240))
+  throw Object.assign(Error(short(safe(r?.error?.message||fallback),240)),{code:r?.error?.code||e?.code||'invalid_response'})
 }
 export async function call(args,body) {
   const cli=await command('orca')
@@ -44,9 +46,11 @@ export async function call(args,body) {
   delete env.ORCA_CLI_COMMAND
   delete env.ORCA_CLI_HANDOFF
   return new Promise((resolve,reject)=>{
+    processStart()
     const child=execFile(cli,[...args,'--environment','local','--json'],{
       cwd:os.homedir(),env,timeout:14500,maxBuffer:10*1024*1024,encoding:'utf8',windowsHide:true
     },(e,stdout,stderr)=>{
+      processEnd(Buffer.byteLength(stdout||''))
       try{resolve(parseResponse(args,e,stdout,stderr))}catch(reason){reject(reason)}
     })
     child.stdin.on('error',()=>{})
@@ -109,7 +113,10 @@ async function readReport(row,name){
 }
 
 export function createService(orca,run=call,home=os.homedir()) {
-  let state,loading,sender,dispatching=false
+  let state,loading,clearing,sender,dispatching=false
+  const profiler=createProfiler(orca.storage,run)
+  run=profiler.query
+  const diagnostics=createDiagnostics({run,storage:orca.storage,home,profiler})
   const evidence=evidenceStore(orca.storage)
   const workerSnapshot=createWorkerTracker(run,mapLimit)
   const eventsCache=new Map(),recent=new Map()
@@ -128,7 +135,8 @@ export function createService(orca,run=call,home=os.homedir()) {
       botOwner:w.botOwner,linkedItems:w.linkedItems,lastActivityAt:w.lastActivityAt,createdAt:w.createdAt,
       childWorktreeIds:w.childWorktreeIds,worktreeInstanceId:instance(w),
       liveTerminalCount:w.liveTerminalCount,unverifiableTerminalCount:w.unverifiableTerminalCount,
-      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,state:a.state,interrupted:a.interrupted===true,updatedAt:a.updatedAt}))
+      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,state:a.state,interrupted:a.interrupted===true,updatedAt:a.updatedAt,
+        agent:a.agentType||'',model:a.model||''}))
     }))}
   }
   async function show(item){
@@ -172,15 +180,16 @@ export function createService(orca,run=call,home=os.homedir()) {
     if(list.nextCursor||list.truncated||!Array.isArray(list.chats))err(bot+' 聊天列表不完整。')
     return list.chats.map(c=>({id:c.id,bot,kind:c.kind,people:c.people,shared:c.shared,groupId:c.groupId,title:safe(c.title),home:c.home,closed:c.closed,lastActivityAt:c.lastActivityAt,lastAsked:safe(c.lastAsked),lastSaid:safe(c.lastSaid)}))
   }
-  async function load(full=false){
-    const warnings=[]
+  async function load(full,phase){
+    const warnings=[],errors=[],start=Date.now()
+    const failed=(scope,bot,e)=>errors.push({scope,bot,code:e.code,message:String(e.message||e).slice(0,500)})
     if(!state&&orca.storage?.keys){
       const keys=await orca.storage.keys().catch(()=>{warnings.push('无法恢复待建事项的需求。');return []})
       for(const key of keys)if(key.startsWith('pending.v1.'))submitted.add(key)
     }
-    const [registered,{trees,truncated},projectList,removed]=await Promise.all([
-      run(['bot','list']),treeList(),host('project.list').catch(()=>null),removedKeys(orca.storage).catch(()=>{warnings.push('无法读取已移除的任务记录。');return new Set()})
-    ])
+    const [registered,{trees,truncated},projectList,removed]=await phase('base',()=>Promise.all([
+      run(['bot','list']),treeList(),host('project.list').catch(e=>{failed('project.list','',e);return null}),removedKeys(orca.storage).catch(()=>{warnings.push('无法读取已移除的任务记录。');return new Set()})
+    ]))
     if(truncated)warnings.push('工作树列表超过 500 项，部分关联可能不完整。')
     const projects=(projectList?.projects||trees.filter(w=>w.isMainWorktree).map(w=>({id:w.repoId,path:w.path,name:w.repo,kind:'git'})))
       .filter(p=>local(p)&&p.kind==='git'&&!p.hidden&&!samePath(p.path,boardDir)&&path.isAbsolute(p.path||'')).map(p=>({
@@ -189,7 +198,7 @@ export function createService(orca,run=call,home=os.homedir()) {
     const bots=TEAM.flatMap(name=>{
       const bs=registered.bots.filter(b=>b.name===name&&!b.host)
       if(bs.length!==1){warnings.push(name+' 未找到或重名。');return []}
-      return [{name,id:bs[0].id,paused:!!bs[0].paused}]
+      return [{name,id:bs[0].id,paused:!!bs[0].paused,agent:bs[0].agent||'',model:bs[0].model||''}]
     })
     if(!bots.length)err('没有找到本机 FeatureDev 团队。请先在 Orca 中创建 Bot。')
     const [items,chats]=[[],[]]
@@ -200,81 +209,98 @@ export function createService(orca,run=call,home=os.homedir()) {
       if(list.incomplete)warnings.push(name+' 的事项列表超过读取上限。')
       items.push(...list)
     },async()=>chats.push(...await getChats(name))])
-    await mapLimit(jobs,4,async job=>{try{await job()}catch(e){warnings.push(short(e.message,120))}})
-    const pendingWorkers=chats.length?workerSnapshot().catch(()=>({rows:[],partial:true})):{rows:[],partial:false}
+    await phase('lists',()=>mapLimit(jobs,4,async(job,i)=>{try{await job()}catch(e){
+      failed(i%2?'bot chats':'bot item list',bots[Math.floor(i/2)].name,e)
+      warnings.push(short(e.message,120))
+    }}))
+    const pendingWorkers=chats.length?phase('workers',workerSnapshot).catch(()=>({rows:[],partial:true})):{rows:[],partial:false}
     const agents=new Map(trees.flatMap(t=>t.agents.map(a=>[a.id,a])))
     const events=new Map()
     items.sort((a,b)=>b.lastActivityAt-a.lastActivityAt)
-    await mapLimit(items.slice(0,120),4,async item=>{
-      try{events.set(item.number,await show(item))}catch(e){warnings.push('#'+item.number+' 暂时不能读取完整历史。')}
-    })
+    await phase('history',()=>mapLimit(items.slice(0,120),4,async item=>{
+      try{events.set(item.number,await show(item))}catch(e){failed('bot item show #'+item.number,item.owner.name,e);warnings.push('#'+item.number+' 暂时不能读取完整历史。')}
+    }))
     if(items.length>120)warnings.push('已读取最近 120 个事项的节点记录。')
     for(const no of eventsCache.keys())if(!events.has(no))eventsCache.delete(no)
     for(const c of chats)c.botId=bots.find(b=>b.name===c.bot)?.id
-    const observed=await evidence.collect({items,chats,agents,run,mapLimit,warnings,full})
-    const treeLinks=makeLinks(items,trees,observed.bindings,truncated||featureDevIncomplete?undefined:events)
-    const board=assemble({items,chats,trees,projects,agents,events,treeLinks,...observed})
+    const observed=await phase('mail',()=>evidence.collect({items,chats,agents,run,mapLimit,warnings,full}))
+    const {treeLinks,board}=await phase('assemble',()=>{
+      const treeLinks=makeLinks(items,trees,observed.bindings,truncated||featureDevIncomplete?undefined:events)
+      return {treeLinks,board:assemble({items,chats,trees,projects,agents,events,treeLinks,...observed})}
+    })
     const rows=new Map(),itemsByNumber=new Map(items.map(i=>[i.number,i]))
     // Keep hidden rows in the ownership index. They can still share a chat or worktree.
     const allRows=board.tasks
     const incomplete=warnings.length>0
     for(const row of allRows)if(row.t.number)row.item=itemsByNumber.get(row.t.number)
-    const workers=await pendingWorkers
-    attachWorkers(allRows,workers.rows,chats)
-    if(workers.partial)warnings.push('部分 Worker 归属或状态无法核实，仅显示已关联的记录。')
-    allRows.sort((a,b)=>b.t.updated-a.t.updated)
-    for(const {t} of allRows){
-      if(!submitted.size||t.owner!=='FeatureDev'||!t.chatId)continue
-      const key=pendingKey(t.chatId)
-      if(!submitted.has(key))continue
-      if(!t.number&&!t.closed)t.pendingRequirement=true
-      else{
-        submitted.delete(key)
-        await orca.storage?.delete(key).catch(()=>{})
+    const workers=await phase('wait',()=>pendingWorkers)
+    const data=await phase('local',async()=>{
+      attachWorkers(allRows,workers.rows,chats)
+      if(workers.partial)warnings.push('部分 Worker 归属或状态无法核实，仅显示已关联的记录。')
+      allRows.sort((a,b)=>b.t.updated-a.t.updated)
+      for(const {t} of allRows){
+        if(!submitted.size||t.owner!=='FeatureDev'||!t.chatId)continue
+        const key=pendingKey(t.chatId)
+        if(!submitted.has(key))continue
+        if(!t.number&&!t.closed)t.pendingRequirement=true
+        else{
+          submitted.delete(key)
+          await orca.storage?.delete(key).catch(()=>{})
+        }
       }
-    }
-    // A finished chat turn is not a delivered requirement. A provider
-    // failure before item creation may have neither lastSaid nor a state.
-    const pending=allRows.filter(({t})=>t.pendingRequirement&&!t.shared&&t.state!=='run')
-    await mapLimit(pending,3,async({t})=>{
-      if(t.state==='done')t.state='hold'
-      const chat=await run(['agent','read','orca_session_id:'+t.chatId,'--limit','2']).catch(()=>null)
-      if(chat?.orcaSessionId!==t.chatId||!Array.isArray(chat.entries))return
-      if(chat.state==='working'){t.state='run';return}
-      const last=chat.entries.at(-1)
-      if(last?.kind!=='error')return
-      t.state='stop'
-      t.startError=/ECONNRESET|connection dropped|ETIMEDOUT|ENOTFOUND|connection refused/i.test(last.text||'')
-        ?'模型连接中断，尚未建项。请检查网络和模型服务后重试。'
-        :'FeatureDev 建项受阻，请查看下方的错误信息或详细日志。'
-      t.brief=t.startError
+      // A finished chat turn is not a delivered requirement. A provider
+      // failure before item creation may have neither lastSaid nor a state.
+      const pending=allRows.filter(({t})=>t.pendingRequirement&&!t.shared&&t.state!=='run')
+      await mapLimit(pending,3,async({t})=>{
+        if(t.state==='done')t.state='hold'
+        const chat=await run(['agent','read','orca_session_id:'+t.chatId,'--limit','2']).catch(()=>null)
+        if(chat?.orcaSessionId!==t.chatId||!Array.isArray(chat.entries))return
+        if(chat.state==='working'){t.state='run';return}
+        const last=chat.entries.at(-1)
+        if(last?.kind!=='error')return
+        t.state='stop'
+        t.startError=/ECONNRESET|connection dropped|ETIMEDOUT|ENOTFOUND|connection refused/i.test(last.text||'')
+          ?'模型连接中断，尚未建项。请检查网络和模型服务后重试。'
+          :'FeatureDev 建项受阻，请查看下方的错误信息或详细日志。'
+        t.brief=t.startError
+      })
+      const kept=allRows.filter(row=>!removed.has(removalKey(row)))
+      const orphans=removed.size?unlinkedTrees(kept,trees):board.orphans
+      for(const row of [...kept,...orphans.map(t=>({t}))]){
+        const t=row.t
+        if(t.treeId&&!await physical(t.path)){t.missing=true;t.treeId=''}
+        rows.set(t.id,row)
+      }
+      await evidence.persist(kept,observed.saved,warnings)
+      const tasks=kept.map(row=>({...row.t,nodes:row.t.nodes.map(({i,r,state,workerCount,workerState})=>
+        ({i,r,state,...(workerCount&&{workerCount}),...(workerState&&{workerState})}))}))
+      let bytes=0,count=0
+      const visible=[]
+      for(const t of tasks){
+        bytes+=Buffer.byteLength(JSON.stringify(t)); count+=2+t.nodes.length
+        if(bytes>720000||count>7800){warnings.push('任务过多，当前只显示最近更新的部分任务。');break}
+        visible.push(t)
+      }
+      return {tasks:visible,orphans:orphans.slice(0,150),bots,projects,updated:Date.now(),warnings:[...new Set(warnings)].slice(0,6)}
     })
-    const kept=allRows.filter(row=>!removed.has(removalKey(row)))
-    const orphans=removed.size?unlinkedTrees(kept,trees):board.orphans
-    for(const row of [...kept,...orphans.map(t=>({t}))]){
-      const t=row.t
-      if(t.treeId&&!await physical(t.path)){t.missing=true;t.treeId=''}
-      rows.set(t.id,row)
-    }
-    await evidence.persist(kept,observed.saved,warnings)
-    const tasks=kept.map(row=>({...row.t,nodes:row.t.nodes.map(({i,r,state,workerCount,workerState})=>
-      ({i,r,state,...(workerCount&&{workerCount}),...(workerState&&{workerState})}))}))
-    let bytes=0,count=0
-    const visible=[]
-    for(const t of tasks){
-      bytes+=Buffer.byteLength(JSON.stringify(t)); count+=2+t.nodes.length
-      if(bytes>720000||count>7800){warnings.push('任务过多，当前只显示最近更新的部分任务。');break}
-      visible.push(t)
-    }
-    const data={tasks:visible,orphans:orphans.slice(0,150),bots,projects,updated:Date.now(),warnings:[...new Set(warnings)].slice(0,6)}
     state={data,rows,trees,treeLinks,chats,agents,projects,bots,allRows,incomplete,featureDevIncomplete}
+    try{await phase('logs',()=>diagnostics.observe({rows,items,chats,bots,agents,observed,workers,start,full,at:data.updated,warnings,errors}))}
+    catch(e){diagnostics.failed(start,e)}
     return data
   }
   async function sync(force=false){
+    if(clearing)await clearing.catch(()=>{})
     if(loading)return loading
     if(state&&Date.now()-state.data.updated<(force?1200:18000))return state.data
-    loading=load(force).finally(()=>{loading=null})
+    const start=Date.now()
+    loading=profiler.measure(force,load).catch(e=>{diagnostics.failed(start,e);throw e}).finally(()=>{loading=null})
     return loading
+  }
+  // Do not let a sync in progress write its old history back after a clear.
+  function clearDiagnostics(input){
+    if(clearing)throw Error('正在清除诊断日志，请稍后再试。')
+    clearing=Promise.resolve(loading).catch(()=>{}).then(()=>diagnostics.clear(input)).finally(()=>{clearing=null})
+    return clearing
   }
   async function fresh(){
     if(loading)await loading
@@ -283,7 +309,8 @@ export function createService(orca,run=call,home=os.homedir()) {
     return state
   }
   const decisions=createDecisions({storage:orca.storage,fresh,run})
-  const cleanup=cleanupService({storage:orca.storage,run,fresh,locked:()=>dispatching,forget:evidence.forget,
+  const cleanup=cleanupService({storage:orca.storage,run,fresh,locked:()=>dispatching,
+    forget:row=>Promise.all([evidence.forget(row),diagnostics.forget(row)]),
     invalidate:()=>{state=null}})
   const binding=treeService({fresh,store:evidence,physical,invalidate:()=>{state=null}})
   async function get(id){
@@ -417,9 +444,16 @@ export function createService(orca,run=call,home=os.homedir()) {
     const instruction='本次通过 SDD Dashboard 跟进。需要我决定时，请在本聊天的同一事项上用「需要你」逐题列出问题、选项和推荐项。当前节点完成后，再单独询问是否进入下一节点。'
     const subject=Array.from(message.replace(/\s+/g,' ')).slice(0,62).join('')
     return once(['new',bot,body].join('\n'),async()=>{
-      const before=new Set((await getChats(bot)).map(c=>c.id))
-      const from=await senderHandle()
-      const receipt=await run(['orchestration','send','--from='+from,'--to=bot:'+bot,'--chat','new','--type','handoff','--full','--subject='+subject,'--body-file','-'],body+'\n\n'+instruction)
+      const launch={source:'dashboard',at:Date.now(),subject,body:body+'\n\n'+instruction}
+      let receipt,before,from
+      try{
+        before=new Set((await getChats(bot)).map(c=>c.id))
+        launch.from=from=await senderHandle()
+        receipt=await run(['orchestration','send','--from='+from,'--to=bot:'+bot,'--chat','new','--type','handoff','--full','--subject='+subject,'--body-file','-'],launch.body)
+      }catch(e){
+        diagnostics.sent({...launch,status:from?'unconfirmed':'notSent',error:{message:e.message,code:e.code}})
+        throw e
+      }
       const after=await getChats(bot).catch(()=>[])
       const fresh=after.filter(c=>!before.has(c.id)&&!c.home&&!c.closed)
       const messageId=receipt?.message?.id||receipt?.messageId||receipt?.id
@@ -433,6 +467,7 @@ export function createService(orca,run=call,home=os.homedir()) {
         })
         if(matches.filter(Boolean).length===1)id=matches.find(Boolean)
       }
+      diagnostics.sent({...launch,status:'accepted',id:messageId||'',to:address||'',chatId:id,acceptedAt:Date.now()})
       if(id){
         const key=pendingKey(id)
         submitted.add(key)
@@ -457,8 +492,14 @@ export function createService(orca,run=call,home=os.homedir()) {
       return {accepted:true,chatId:t.chatId}
     })
   }
-  return {
-    'board.load':({force}={})=>sync(force===true),
+  return diagnostics.instrument({
+    'diagnostics.inspect':async input=>{if(clearing)await clearing;return diagnostics.inspect(input)},
+    'diagnostics.export':async input=>{if(clearing)await clearing;return diagnostics.save(input)},
+    'diagnostics.clear':clearDiagnostics,
+    'board.load':async({force}={})=>{
+      const previous=state?.data,waiting=!!loading,data=await sync(force===true)
+      return {...data,loadMode:waiting?'joined':data===previous?'cache':'fresh'}
+    },
     'board.open':openBoard,
     'task.detail':detail,
     'decision.submit':async input=>{
@@ -485,7 +526,7 @@ export function createService(orca,run=call,home=os.homedir()) {
     'chat.open':openChat,
     'chat.create':create,
     'chat.reply':reply
-  }
+  })
 }
 
 export default function activate(orca){

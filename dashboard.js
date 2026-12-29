@@ -16,6 +16,8 @@ const cn=['需求梳理','方案设计','功能开发','代码审查','用例编
 const palette=[['#7e71f6','#5446cf','#e4ddff'],['#47beb4','#157d80','#c4fff2'],['#a185ff','#7752cc','#f3dfff'],['#5ba3f8','#2563c9','#d0edff'],['#f08093','#cb4d6d','#ffe1eb'],['#ffb452','#d8851d','#fff2bd'],['#57c894','#228557','#d0ffe1'],['#6e8fdc','#465cb3','#dfe6ff']];
 // The native dark theme uses one line icon per role. Keep the original artwork in light mode.
 Object.assign(icons,{
+  saveDiagnostic:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  pulse:'M2 12h5l3-9 4 18 3-9h5',
   trash:'M3 6h18M9 6V3h6v3M5.5 6l1 13.2A2 2 0 0 0 8.5 21h7a2 2 0 0 0 2-1.8l1-13.2M10 10v7m4-7v7',
   home:'M3 10.4 12 3l9 7.4V20a1 1 0 0 1-1 1h-5.5v-7h-5v7H4a1 1 0 0 1-1-1Z',
   previous:'M20 12H4m7-7-7 7 7 7',
@@ -183,7 +185,7 @@ function menu(){
  <nav class="navlist">${[['all','grid','需求列表',requirements().length],['wait','inbox','待我确认',count]].map(([k,ic,label,n])=>`<button class="navrow ${view===k?'on':''}" data-act="nav" data-to="${k}" title="${label}" aria-label="${label}" ${view===k?'aria-current="page"':''}>${I(ic,18)}<span>${label}</span><span class="navcount ${k==='wait'&&n?'attn':''}">${n}</span></button>`).join('')}</nav>
  <details class="team" ${historyOpen?'open':''}><summary class="row teamlabel between" title="按 Bot 查看历史记录" aria-label="Bot 记录"><b>Bot 记录</b><span class="small">${I('down',14)}</span></summary>
  ${team.map(n=>{const s=botStatus(n),text=s==='idle'?'空闲':s==='cancel'?'不可用':dataStatus[s][0];return `<button data-act="bot" class="botrow ${scopeBot===n?'on':''}" data-bot="${n}" title="${n} · ${text}" aria-label="${n} · ${text}">${face(n,25)}<span>${n}</span><span class="statuslamp" data-state="${text}">${s==='idle'?'<i class="spot no"></i>':signal(s)}</span></button>`}).join('')}</details>
- <div class="sidefoot row between"><button class="plain" data-act="help" aria-label="使用说明" title="使用说明">${I('help',17)}<span>使用说明</span></button>${tool('refresh','reset','刷新看板')}</div>`;
+ <div class="sidefoot row between"><button class="plain" data-act="help" aria-label="使用说明" title="使用说明">${I('help',17)}<span>使用说明</span></button>${tool('diagnoseBoard','pulse','看板诊断日志')}${tool('refresh','reset','刷新看板')}</div>`;
  const label={all:'需求列表',wait:'待我确认',bot:scopeBot}[view];
  $('#top').innerHTML=`<div class="row gap12 grow topLeft">${tool('menu','menu','打开导航','','toggleMobile')}${navigation()}<h1 class="cut">${label}</h1><button class="demo sync" data-act="refresh" title="刷新本机数据">${I(loading?'run':'reset',13,loading?'spin':'')}<span>${loading?'读取中':lastUpdate?clock(lastUpdate):'刷新'}</span></button></div>
  <label class="searchbox row">${I('search',16)}<input id="search" type="text" autocomplete="off" aria-label="搜索${searchFor}、分支或工作树" placeholder="搜索${searchFor}${window.innerWidth<800?'或分支':'、分支或工作树'}" value="${esc(query)}"><kbd ${query?'hidden':''}>/</kbd><button id="clear" data-act="clear" type="button" class="square" aria-label="清空搜索" ${query?'':'hidden'}>${I('close',14)}</button></label>
@@ -263,7 +265,7 @@ function showTask(id,scroll=true){
 function nav(v,b=''){view=v;scopeBot=b;if(v==='all')layout='list';clearFilters();paint();window.scrollTo(0,0);$('#side').classList.remove('show')}
 function notice(){
  const note=unavailable||warnings.join(' ')
- return note?`<div class="syncAlert"><span class="grow">${esc(note)}</span><button class="link" data-act="refresh">重新读取</button></div>`:''
+ return note?`<div class="syncAlert"><span class="grow">${esc(note)}</span><button class="link" data-act="diagnoseBoard">看板诊断</button><button class="link" data-act="refresh">重新读取</button></div>`:''
 }
 function openDrawer(t,tab='feed',idx=t.at,round=t.round){
  if(!t)return
@@ -353,6 +355,7 @@ function overlay(type,inside,kind='',preserve=false){
 }
 function dismiss(){
  if(deleting||treeReview?.saving)return
+ diagnosticView=null
  treeReview=null
  stopHistory()
  reportView.close()
@@ -640,7 +643,8 @@ async function confirmDelete(){
 
 function help(){
  const parts=[['chat','新建需求','填写需求描述，可指定目标项目和基准分支。提交后，Orca 会新开一段 FeatureDev 对话。'],['history','追踪每个节点','点顶部节点查看进度和回执。当前节点之前的步骤都显示「已完成」。最后一步 Merge 在事项结项后显示「已完成」。返工时，点沿用的节点可回看上次记录。FeatureDev 总结默认折叠。点「最新动态」可直达底部待确认卡，回答发送后可在原节点回看。展开 Worker 查看执行状态。「待验收」表示 Worker 已完成，Bot 还没发回回执。点「详细日志」查看工具状态和事项记录。派发回前面的节点时，可切换轮次。'],['branch','查看工作树与文档','点击工作树直接跳到对应目录。点击任务动态里的产物，预览当前 .vibe 文档。点击图表可放大、缩放和拖动，点「源码」可核对 Mermaid 内容。移除工作树后只能看保留的事项记录。'],['grid','任务从哪里来','看板读取本机 8 个 Bot 的事项和聊天。每个事项显示为一个任务，派发给子 Bot 的聊天归到对应节点。首页展示 FeatureDev 的事项和看板刚提交的需求。普通聊天在「Bot 记录」里查看。先按 Orca 的关联记录定位工作树，缺少关联时自动核对 FeatureDev 在事项里写的完整工作树 ID。有冲突时再手动核对。'],['trash','删除任务','永久删除时，先处理支线聊天，最后处理 FeatureDev。点「定位聊天」，在 Orca 原聊天的菜单里选「删除聊天」。看板会核对包括已关闭聊天在内的完整列表。保留历史可选「关闭并保留历史」。专用工作树另行确认，主聊天和共用聊天保留。'],['wait','待确认与刷新','直接在动态里回答 FeatureDev 的问题。可选推荐项，也可以自填，全部答完再提交。重要操作会再次请你核对。已发送后等待 Bot 回应，别重复提交。遇到无法核实的问题，可从原对话处理。']];
- overlay('help',mh('SDD Dashboard','<span class="helpMeta"><span>开发者 <strong>liuzhengliang</strong></span><span>v1.8.0 · Orca 本机</span></span>')+`<div class="formbody">${parts.map(([ic,h,p])=>`<div class="infoBlock"><span class="helpico">${I(ic,19)}</span><div><b>${h}</b><p>${p}</p></div></div>`).join('')}<div class="row between"><span class="mut small">返回可逐层退回，首页会清除筛选。</span><button class="action prime" data-act="closeModal">知道了</button></div></div>`)
+ parts.push(['pulse','诊断日志','打开需求点「诊断」，查看该需求的节点判定、状态变化和首条消息。侧栏底部的脉冲图标可查看全部需求和列表耗时。两处均可导出或清除对应的诊断日志，已导出的文件会保留。'])
+ overlay('help',mh('SDD Dashboard','<span class="helpMeta"><span>开发者 <strong>liuzhengliang</strong></span><span>v1.8.2 · Orca 本机</span></span>')+`<div class="formbody">${parts.map(([ic,h,p])=>`<div class="infoBlock"><span class="helpico">${I(ic,19)}</span><div><b>${h}</b><p>${p}</p></div></div>`).join('')}<div class="row between"><span class="mut small">返回可逐层退回，首页会清除筛选。</span><button class="action prime" data-act="closeModal">知道了</button></div></div>`)
 }
 const exampleRequirement='笔记列表支持按作者和标签筛选，清空条件后恢复全部笔记'
 function newDialog(){
@@ -729,11 +733,16 @@ async function jump(name,payload){
 }
 async function refresh(force=false){
  if(loading||decisionBusy||editingDecision())return
+ const began=performance.now(),metric={at:Date.now(),force}
  loading=true
  const btn=$('.sync')
  if(btn)btn.innerHTML=I('run',13,'spin')+'同步中'
  try{
    const data=await invoke('board.load',{force})
+   metric.requestMs=Math.round(performance.now()-began)
+   metric.updated=data.updated
+   metric.mode=data.loadMode
+   metric.rows=data.tasks.length
    if(decisionBusy||editingDecision())return
    const old=currentTask()
    const oldDrawer=drawer&&byId(drawer.id)
@@ -763,11 +772,19 @@ async function refresh(force=false){
       }
       await fetchDetail(oldDrawer)
    }
- }catch(e){unavailable=tips(e)}
+ }catch(e){unavailable=tips(e);metric.error=unavailable;metric.requestMs??=Math.round(performance.now()-began)}
  finally{
    loading=false
    const wasSearch=document.activeElement?.id==='search',pos=wasSearch?$('#search').selectionStart:0
+   const paintAt=performance.now()
    paint()
+   metric.domMs=Math.round(performance.now()-paintAt)
+   metric.totalMs=Math.round(performance.now()-began)
+   viewMetrics.push(metric)
+   if(viewMetrics.length>15)viewMetrics.shift()
+   if(!document.hidden)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+     if(!document.hidden)metric.frameMs=Math.round(performance.now()-began)
+   }))
    if(wasSearch){$('#search').focus();$('#search').setSelectionRange(pos,pos)}
    if(modal==='new')updateNew()
    if(refreshAfterBinding){refreshAfterBinding=false;refresh(true)}
@@ -804,6 +821,11 @@ document.addEventListener('click',e=>{
    }else jumpActivity(Number(step))
    break
  case 'latest':jumpActivity('end');break
+ case 'diagnose':openDiagnostics(t);break
+ case 'diagnoseBoard':openDiagnostics();break
+ case 'exportDiagnostics':exportDiagnostics(x);break
+ case 'clearDiagnostics':clearDiagnostics(x);break
+ case 'copyDiagnosticPath':copyDiagnosticPath();break
  case 'pickRecommended':applySuggestions();break
  case 'clearChoice':clearDecisionAnswer(+val);break
  case 'locateChoice':focusUnanswered();break

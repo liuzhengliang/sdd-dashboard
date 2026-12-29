@@ -208,3 +208,80 @@ html[data-skin=light] .whoIcon{background:transparent}
 .workerStatus.stop{color:var(--red)}
 .publicProgress .publicBody{font-size:13px;color:var(--mut)}
 .logScroll .workerGroup,.activityList>.workerGroup{margin:10px 0}
+
+/* Keep the diagnosis separate from Bot activity logs. */
+.flowLabel button.pendingNode{color:var(--orange);margin:0;gap:1px}
+.flowLabel button.pendingNode:hover{text-decoration:underline;color:var(--orange)}
+.modal.diagnosticModal{width:min(650px,100%);overflow:hidden}
+.diagnosticModal .modalNav,.diagnosticModal .dialogTop,.diagnosticModal .diagFooter{flex:none}
+.diagnosticModal .diagBody{padding:0 22px 16px;min-height:0;overflow:auto;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.diagNotice{border-radius:9px;margin:0 0 16px;padding:11px 13px;background:var(--mint);color:var(--green)}
+.diagNotice.flag{background:var(--peach);color:var(--orange)}
+.diagNotice>div,.diagFold summary,.diagGrid h3{display:flex;align-items:center;gap:7px}
+.diagNotice b,.diagGrid h3{font-weight:610}
+.diagNotice ul{padding:0 0 0 22px;color:var(--ink);margin:5px 0 0}
+.diagNotice small{display:block;margin-top:4px}
+.diagGrid h3{font-size:13px;margin:0 0 6px}
+.diagGrid h3 small,.diagFold summary small{margin-left:auto;font-weight:400;color:var(--mut);font-size:12px}
+.diagStep{display:grid;align-items:center;grid-template-columns:90px 76px 1fr;gap:9px;min-height:37px;border-top:1px solid var(--line2);padding:6px 0}
+.diagStep b{font-size:13px;font-weight:580}
+.diagStep .pill{justify-self:start}
+.diagStep>span:last-child{color:var(--mut);font-size:12px}
+.diagFold{border-top:1px solid var(--line);padding:11px 0 0;margin:10px 0 0}
+.diagFold summary{font-size:13px;font-weight:550;list-style:none;cursor:pointer}
+.diagFold summary::-webkit-details-marker{display:none}
+.diagFold[open] summary>.ic:last-child{transform:rotate(180deg)}
+.diagFold>small{color:var(--mut);font-family:var(--mono);display:block;margin:9px 0 0;user-select:all}
+.diagFold pre{margin:8px 0 0;background:var(--subtle);font:12px/1.6 var(--mono);padding:12px;border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.diagFold ul{margin:8px 0 0;padding:0;list-style:none}
+.diagFold li{padding:3px 0;display:flex;flex-wrap:wrap;gap:6px 15px;font-size:12px}
+.diagFold time{color:var(--mut);font-variant-numeric:tabular-nums}
+.diagFooter{gap:12px;align-items:center}
+.diagTarget{margin:0 0 10px;font-size:14px;line-height:1.5}
+.diagRequirements{margin-bottom:16px}
+.diagRequirements li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:9px}
+.diagRequirements li small{font-size:11px;color:var(--mut)}
+.diagRequirements li code{color:var(--mut)}
+.diagRequirements li span{user-select:text}
+.diagButtons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.diagButtons .clearLog{color:var(--mut);background:transparent;border:1px solid var(--line);box-shadow:none}
+.diagButtons .clearLog:hover:not(:disabled){color:var(--red);background:var(--pink)}
+#diagnosticResult{min-width:0;font-size:12px;color:var(--mut);overflow-wrap:anywhere;line-height:1.55}
+#diagnosticResult b{color:var(--green)}
+.diagPath{font-family:var(--mono);user-select:all}
+@media(max-width:670px){
+  .drawerTools .diagnose span{display:none}
+  .drawerTools button.diagnose{padding-inline:6px}
+  .diagnosticModal .diagBody{padding:0 14px 12px}
+  .diagStep{grid-template-columns:74px 66px 1fr;gap:5px}
+  .diagStep b{font-size:12px}
+  .diagStep .pill{font-size:11px}
+  .diagFooter{padding:10px 13px}
+}
+@media(max-width:590px){
+  .diagRequirements li{grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px}
+  .diagRequirements li small{grid-row:2;grid-column:2}
+  .diagnosticModal .diagFooter{flex-wrap:wrap}
+  #diagnosticResult{flex-basis:100%}
+  .diagButtons{width:100%;justify-content:space-between;gap:6px}
+  .diagButtons .action{font-size:12px;padding-inline:9px}
+}
+@media(max-width:365px){
+  #layer .activityDrawer .drawerMeta{display:none}
+}
+.speedFold h4{margin:12px 0 7px;color:var(--mut);font-size:12px;font-weight:520}
+.speedTable header,.viewTiming{margin:8px 0;background:var(--subtle);font-size:12px;padding:8px 10px;border-radius:7px}
+.speedRow,.slowCall{display:grid;align-items:center;gap:10px;padding:5px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.speedRow{grid-template-columns:140px 44px 1fr minmax(70px,auto)}
+.speedRow small,.speedTable p{color:var(--mut);font-size:12px}
+.speedRow small,.speedRow b{text-align:right}
+.speedRow b{font-weight:550}
+.speedRow>i{background:var(--subtle);overflow:hidden;border-radius:4px;height:5px}
+.speedRow>i>i{background:var(--blue);display:block;height:100%;border-radius:4px}
+.slowCall{grid-template-columns:minmax(0,1fr) auto;border-top:1px solid var(--line2)}
+.slowCall code{font:11px/1.5 var(--mono);user-select:text;overflow-wrap:anywhere}
+.speedTable p{margin:8px 0}
+@media(max-width:525px){
+ .speedRow{grid-template-columns:1fr 42px 74px}
+ .speedRow>i{display:none}
+}

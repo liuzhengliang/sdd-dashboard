@@ -4,7 +4,7 @@
 
 SDD 指 Spec-Driven Development（规格驱动开发）。你在看板里说清楚要做什么、核对方案、决定是否继续。FeatureDev 负责派发，七个节点 Bot 负责各自的工作。每条需求有独立动态，可以回看某一次提问、某一轮审查和最后的交付记录。
 
-**v1.8.0** · macOS / Windows · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+**v1.8.2** · macOS / Windows · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
 
 ![示例看板中九条需求对应的项目、工作树、当前节点和状态](images/light.png)
 
@@ -42,6 +42,14 @@ Design 提问“清空筛选后，列表从哪里开始显示？”时，可以�
 
 **继续阅读 [完整的八步示例](EXAMPLES.md)**，了解怎么审方案、看日志、处理 CR 退回、隔天接续和核对本地合并。想了解自动关联与清理边界，请看 [操作与数据说明](REFERENCE.md)。
 
+## 诊断日志
+
+**列表加载慢** 时点侧栏底部的脉冲图标，查看 **列表加载耗时**。**节点状态异常** 时打开需求，点右上角的 **诊断**，查看每个节点的判定原因和首条原文。点 **导出 JSON** 可保存本机报告。
+
+看板报告按需求分组，包含编号、名称及可核实的首条消息。可在需求诊断中清除单条记录，或从看板诊断中清除全部日志。清除后原始聊天和已导出文件均保留。
+
+插件在本机自动保存近期查询耗时、状态变化和已关联的新需求首条原文。报告包含真实消息、路径与 ID，仅交给有权限的人。详见 [诊断和离线复盘](DIAGNOSTICS.md)。
+
 ## 安装
 
 需要 macOS 或 Windows 桌面版 Orca 1.4.321 或更新版本，以及本机 Git。插件使用 Orca 自带的命令行工具，无需单独安装 Node.js。
@@ -52,13 +60,13 @@ Design 提问“清空筛选后，列表从哪里开始显示？”时，可以�
 
 ### 从社区目录安装（收录后）
 
-在 Orca 的插件设置搜索 **SDD Dashboard**，核对发布者为 **liuzhengliang**，选择 1.8.0 后安装。也可以在版本标签公开后使用下方的 Git URL。
+在 Orca 的插件设置搜索 **SDD Dashboard**，核对发布者为 **liuzhengliang**，选择 1.8.2 后安装。也可以在版本标签公开后使用下方的 Git URL。
 
 1. 在 Orca 进入 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.8.0**。阅读权限提示，信任后安装并启用。
+2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.8.2**。阅读权限提示，信任后安装并启用。
 
    ```text
-   https://github.com/liuzhengliang/sdd-dashboard.git#v1.8.0
+   https://github.com/liuzhengliang/sdd-dashboard.git#v1.8.2
    ```
 
 3. 打开一个本地工作区，点击底部状态栏的 **SDD Dashboard**。也可以在命令面板搜索 **SDD Dashboard**，或点右侧栏的仪表盘图标。
