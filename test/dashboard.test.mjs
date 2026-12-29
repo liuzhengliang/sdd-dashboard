@@ -5,6 +5,7 @@ import path from 'node:path'
 import {TEAM,assemble} from '../model.mjs'
 import {createService} from '../worker.mjs'
 
+const projectPath=path.join(os.tmpdir(),'示例 project')
 function fake({storage,items=[],extraChats=[],pendingRead,pendingState}={}){
  const calls=[]
  const bots=TEAM.map((name,i)=>({name,id:'b'+i}))
@@ -13,7 +14,7 @@ function fake({storage,items=[],extraChats=[],pendingRead,pendingState}={}){
  chats.push(...extraChats)
  const worker=createService({storage,host:{call:async op=>{
     if(op==='workspace.list')return {workspaces:[folder]}
-    if(op==='project.list')return {projects:[{id:'myProject',name:'示例',kind:'git',path:'/tmp/example',hostId:'local'}]}
+    if(op==='project.list')return {projects:[{id:'myProject',name:'示例',kind:'git',path:projectPath,hostId:'local'}]}
     throw Error('Unknown '+op)
  }}},async(args,body)=>{
    calls.push({args,body})
@@ -47,7 +48,7 @@ test('读取不发信，只有手动发送才新建聊天。同一条不重发',
  const sent=calls.find(c=>c.args[0]==='orchestration'&&c.args[1]==='send')
  assert(sent.args.includes('--to=bot:FeatureDev')&&sent.args.includes('new')&&sent.args.includes('handoff'))
  assert.equal(sent.body.split('\n\n').at(-1),'本次通过 SDD Dashboard 跟进。需要我决定时，请在本聊天的同一事项上用「需要你」逐题列出问题、选项和推荐项。当前节点完成后，再单独询问是否进入下一节点。')
- assert(sent.body.includes('$(echo 1)')&&sent.body.includes('/tmp/example')&&sent.body.includes('main'))
+ assert(sent.body.includes('$(echo 1)')&&sent.body.includes(projectPath)&&sent.body.includes('main'))
  await assert.rejects(()=>worker['chat.create'](req))
  await assert.rejects(()=>worker['chat.create']({...req,bot:'Design',text:'禁止改派'}),/只能派发给 FeatureDev/)
  assert.equal(calls.filter(c=>c.args[0]==='orchestration'&&c.args[1]==='send').length,1)

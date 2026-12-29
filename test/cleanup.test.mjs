@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
+import {command} from '../platform.mjs'
 import {TEAM} from '../model.mjs'
 import {createService,parseResponse} from '../worker.mjs'
 import {cleanupService} from '../cleanup.mjs'
@@ -29,9 +30,10 @@ async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatO
     const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'sdd-delete-test-')))
     t.after(()=>fs.rm(dir,{recursive:true,force:true}))
     const main=path.join(dir,'repo'),tree=path.join(dir,'worktree')
-    const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}
+    const git=await command('git')
+    const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(dir,'no-global-config'),GIT_ALLOW_PROTOCOL:''}
     for(const k of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY'])delete env[k]
-    state.git=(...args)=>execFileSync('/usr/bin/git',['-c','user.name=SDD Test','-c','user.email=test@example.invalid','-c','core.hooksPath=/dev/null',...args],{env,cwd:dir,encoding:'utf8',stdio:'pipe'})
+    state.git=(...args)=>execFileSync(git,['-c','user.name=SDD Test','-c','user.email=test@example.invalid','-c','core.hooksPath='+path.join(dir,'no-hooks'),...args],{env,cwd:dir,encoding:'utf8',stdio:'pipe'})
     state.git('init','-b','main',main)
     await fs.writeFile(path.join(main,'.gitignore'),'.vibe/\n')
     await fs.writeFile(path.join(main,'tracked'),'before')

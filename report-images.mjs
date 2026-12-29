@@ -1,4 +1,4 @@
-import {promises as fs,constants} from 'node:fs'
+import {openRegular} from './platform.mjs'
 import path from 'node:path'
 
 // Base64 plus message overhead must stay below the 1 MiB Orca bridge limit.
@@ -44,12 +44,9 @@ function matches(bytes,type){
 
 export async function readReportImage(root,file,src){
   const {target,type}=imagePath(root,file,src)
-  const expected=await fs.lstat(target).catch(invalid)
-  if(!expected.isFile()||expected.nlink!==1||(await fs.realpath(target).catch(()=>''))!==target)invalid()
-  const handle=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(invalid)
+  const handle=await openRegular(target).catch(invalid)
   try{
     const stat=await handle.stat()
-    if(stat.ino!==expected.ino||stat.dev!==expected.dev||stat.nlink!==1)invalid()
     if(stat.size>limit)throw Error('仅预览不超过 700 KiB 的本地图片。')
     const bytes=Buffer.alloc(stat.size)
     const {bytesRead}=await handle.read(bytes,0,bytes.length,0)

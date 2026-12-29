@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "sdd-dashboard",
   "name": "SDD Dashboard",
-  "version": "1.7.8",
-  "description": "在 Orca 中新建需求、回复 FeatureDev、提交节点决定。跟踪七个 Bot 的进度、CR 返工和 Worker，打开工作树，预览 Markdown 产物与 Mermaid 图表。",
+  "version": "1.8.0",
+  "description": "在 macOS 和 Windows 上新建需求、回复 FeatureDev、提交节点决定。跟踪七个 Bot 的进度、CR 返工和 Worker，打开工作树，预览 Markdown 产物与 Mermaid 图表。",
   "engines": {
     "orca": ">=1.4.321"
   },

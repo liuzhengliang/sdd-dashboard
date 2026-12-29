@@ -1,3 +1,4 @@
+import {treeName} from './platform.mjs'
 // Only structural Orca events advance the workflow. A tree ID in an owner
 // comment can identify an existing workspace, never an action or approval.
 import {routeMail,time} from './evidence.mjs'
@@ -70,5 +71,5 @@ export function assemble(input){
 export function unlinkedTrees(tasks,trees){
   const seen=new Set(tasks.map(x=>x.t.treeId))
   return trees.filter(w=>!seen.has(w.worktreeId)&&!w.botHome&&!w.isMainWorktree&&!w.isArchived&&TEAM.includes(w.bot)&&w.workspaceKind!=='folder')
-    .map(w=>({id:'w'+Buffer.from(w.worktreeId).toString('base64url'),number:0,orphan:true,title:w.displayName||w.branch||w.path,owner:w.bot,single:w.bot==='FeatureDev'?'':w.bot,at:STAGES.indexOf(w.bot),state:'hold',nodes:[],round:1,updated:w.lastActivityAt||w.createdAt||0,repo:w.repo,branch:w.branch?.replace(/^refs\/heads\//,'')||'',treeId:w.worktreeId,path:w.path,slug:w.path.split('/').at(-1),brief:'未关联到事项'}))
+    .map(w=>({id:'w'+Buffer.from(w.worktreeId).toString('base64url'),number:0,orphan:true,title:w.displayName||w.branch||w.path,owner:w.bot,single:w.bot==='FeatureDev'?'':w.bot,at:STAGES.indexOf(w.bot),state:'hold',nodes:[],round:1,updated:w.lastActivityAt||w.createdAt||0,repo:w.repo,branch:w.branch?.replace(/^refs\/heads\//,'')||'',treeId:w.worktreeId,path:w.path,slug:treeName(w.path),brief:'未关联到事项'}))
 }

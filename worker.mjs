@@ -6,7 +6,8 @@ import {evidenceStore,inboxArgs} from './evidence.mjs'
 import {treeLinks as makeLinks,treeService,instance} from './tree-links.mjs'
 import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {promises as fs,constants} from 'node:fs'
+import {promises as fs} from 'node:fs'
+import {command,physical,openRegular,samePath} from './platform.mjs'
 import os from 'node:os'
 import path from 'node:path'
 import {cleanupService,removedKeys,removalKey,verifyClose} from './cleanup.mjs'
@@ -14,7 +15,6 @@ import {safe,eventData,detailContext,taskLogs} from './logs.mjs'
 import {assemble,unlinkedTrees,TEAM,short} from './model.mjs'
 
 // Orca writes only via the installed app's CLI. Git checks in cleanup.mjs are read-only.
-const cli='/Applications/Orca.app/Contents/Resources/bin/orca'
 const mapLimit=async(list,count,fn)=>{
   let next=0
   const rows=[]
@@ -28,7 +28,7 @@ const err=message=>{throw new Error(message)}
 // per chat. It means the host answered and kept one or more chats open.
 export function parseResponse(args,e,stdout,stderr=''){
   let r
-  try{r=JSON.parse(stdout)}catch{try{r=JSON.parse(stderr)}catch{}}
+  try{r=JSON.parse(stdout.replace(/^\uFEFF/,''))}catch{try{r=JSON.parse(stderr.replace(/^\uFEFF/,''))}catch{}}
   if(args[0]==='bot'&&args[1]==='chats'&&args[2]==='close'&&r?.ok===true)
     verifyClose(r.result,args[args.indexOf('--bot')+1]||'Orca')
   if(r?.ok===true&&!e)return r.result
@@ -37,9 +37,12 @@ export function parseResponse(args,e,stdout,stderr=''){
     'Orca 未返回可核实的操作结果，请刷新后核对。'
   err(short(safe(r?.error?.message||fallback),240))
 }
-export function call(args,body) {
+export async function call(args,body) {
+  const cli=await command('orca')
   const env={...process.env}
   for(const k of Object.keys(env)) if(/^ORCA_(?:TERMINAL|SESSION|CHAT|BOT|DISPATCH|RUN|ENVIRONMENT|PAIRING|ORCHESTRATION)/.test(k))delete env[k]
+  delete env.ORCA_CLI_COMMAND
+  delete env.ORCA_CLI_HANDOFF
   return new Promise((resolve,reject)=>{
     const child=execFile(cli,[...args,'--environment','local','--json'],{
       cwd:os.homedir(),env,timeout:14500,maxBuffer:10*1024*1024,encoding:'utf8',windowsHide:true
@@ -51,7 +54,6 @@ export function call(args,body) {
   })
 }
 
-const physical=async p=>p&&path.isAbsolute(p)&&(await fs.realpath(p).catch(()=>''))===p
 // Folder installs use "local", while Git and catalog installs use the repository owner.
 // Prefer this worker's own install when a developer has both versions enabled.
 export async function dashboardKey(run, moduleURL=import.meta.url){
@@ -96,7 +98,7 @@ async function reportPath(row,name){
 }
 async function readReport(row,name){
   const file=await reportPath(row,name)
-  const handle=await fs.open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+  const handle=await openRegular(file)
   try {
     const stat=await handle.stat()
     if(!stat.isFile()||stat.nlink!==1)err('不支持链接文件。')
@@ -140,7 +142,7 @@ export function createService(orca,run=call,home=os.homedir()) {
       if(reply.item.uid!==item.uid)err('事项已变化，请刷新。')
       for(const e of reply.events){
         // Use the original description with its author, not the mutable list summary.
-        if(e.kind!=='commented'&&!(e.kind==='made'&&typeof e.data?.description==='string'&&e.data.description.includes('::/')))continue
+        if(e.kind!=='commented'&&!(e.kind==='made'&&typeof e.data?.description==='string'&&e.data.description.includes('::')))continue
         const actor={kind:e.actor?.kind,botId:e.actor?.botId,chatId:e.actor?.chatId}
         const data=e.kind==='made'?{description:safe(e.data.description)}:eventData(e.data)
         events.push({id:e.id,kind:e.kind,actor,at:e.at,data})
@@ -181,8 +183,8 @@ export function createService(orca,run=call,home=os.homedir()) {
     ])
     if(truncated)warnings.push('工作树列表超过 500 项，部分关联可能不完整。')
     const projects=(projectList?.projects||trees.filter(w=>w.isMainWorktree).map(w=>({id:w.repoId,path:w.path,name:w.repo,kind:'git'})))
-      .filter(p=>local(p)&&p.kind==='git'&&!p.hidden&&p.path!==boardDir&&path.isAbsolute(p.path||'')).map(p=>({
-        id:p.id,name:p.name,path:p.path,base:trees.find(w=>w.isMainWorktree&&(w.repoId===p.id||w.path===p.path))?.branch?.replace(/^refs\/heads\//,'')||''
+      .filter(p=>local(p)&&p.kind==='git'&&!p.hidden&&!samePath(p.path,boardDir)&&path.isAbsolute(p.path||'')).map(p=>({
+        id:p.id,name:p.name,path:p.path,base:trees.find(w=>w.isMainWorktree&&(w.repoId===p.id||samePath(w.path,p.path)))?.branch?.replace(/^refs\/heads\//,'')||''
       }))
     const bots=TEAM.flatMap(name=>{
       const bs=registered.bots.filter(b=>b.name===name&&!b.host)
@@ -309,7 +311,7 @@ export function createService(orca,run=call,home=os.homedir()) {
     const row=await verifiedTree(id)
     const {treeId,path:root}=row.t
     if(!treeId||!await physical(root))err('未关联工作树或目录已移除。')
-    const w=(await treeList()).trees.find(w=>w.worktreeId===treeId&&instance(w)===row.t.treeInstance&&w.path===root&&!w.botHome&&!w.isMainWorktree)
+    const w=(await treeList()).trees.find(w=>w.worktreeId===treeId&&instance(w)===row.t.treeInstance&&samePath(w.path,root)&&!w.botHome&&!w.isMainWorktree)
     if(!w)err('工作树已移动，请刷新后重试。')
     const full=file?await reportPath(row,file):null
     // Opening the workspace first can replace the visible frame before the editor is ready.
@@ -365,13 +367,13 @@ export function createService(orca,run=call,home=os.homedir()) {
   // A handoff to a new Bot chat requires a sender. Use only a dedicated, empty
   // terminal in the dashboard's own workspace. No command or input is sent to a shell.
   async function senderHandle(){
-    const find=async()=> (await host('workspace.list')).workspaces.find(w=>local(w)&&w.path===boardDir)
+    const find=async()=> (await host('workspace.list')).workspaces.find(w=>local(w)&&samePath(w.path,boardDir))
     let folder=await find()
     if(!folder){await openBoard();folder=await find()}
     if(!folder)err('请从状态栏打开 SDD Dashboard 完整看板后重试。')
     const label='SDD Dashboard · 发件箱'
     const terminals=(await run(['terminal','list','--worktree=path:'+boardDir])).terminals
-    if(sender&&terminals.some(t=>t.handle===sender&&(t.worktreeId===folder.id||t.worktreePath===boardDir)&&t.title===label&&!t.orphaned))return sender
+    if(sender&&terminals.some(t=>t.handle===sender&&(t.worktreeId===folder.id||samePath(t.worktreePath,boardDir))&&t.title===label&&!t.orphaned))return sender
     const newTerminal=await run(['terminal','create','--worktree=path:'+boardDir,'--title='+label])
     sender=newTerminal.terminal?.handle
     if(!sender)err('未能创建看板发件箱。')

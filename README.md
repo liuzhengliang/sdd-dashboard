@@ -4,13 +4,13 @@
 
 SDD 指 Spec-Driven Development（规格驱动开发）。你在看板里说清楚要做什么、核对方案、决定是否继续。FeatureDev 负责派发，七个节点 Bot 负责各自的工作。每条需求有独立动态，可以回看某一次提问、某一轮审查和最后的交付记录。
 
-**v1.7.8** · macOS · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+**v1.8.0** · macOS / Windows · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
 
 ![示例看板中九条需求对应的项目、工作树、当前节点和状态](images/light.png)
 
 ## 三分钟看懂怎么用
 
-以“笔记列表按作者和标签筛选”为例。下图均由本版本界面使用模拟数据生成。阅读示例不触发任务，在你自己的项目里点击提交会向真实 Bot 发送消息。
+以“笔记列表按作者和标签筛选”为例。图中沿用 v1.7.8 的 macOS 界面和模拟数据。阅读示例不触发任务，在你自己的项目里点击提交会向真实 Bot 发送消息。
 
 | 你想做什么 | 在哪里操作 | 接下来会看到什么 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ SDD 指 Spec-Driven Development（规格驱动开发）。你在看板里说清�
 
 ### 新建需求
 
-在首页按 **⌘ K**。例如目标项目选 `notebook`，基准分支填 `main`。点击 **提交需求** 或按 **⌘ Enter**。接收人固定为 FeatureDev。
+在首页按 **⌘ K**（Windows 用 **Ctrl + K**）。例如目标项目选 `notebook`，基准分支填 `main`。点击 **提交需求** 或按 **⌘ Enter**（Windows 用 **Ctrl + Enter**）。接收人固定为 FeatureDev。
 
 > 笔记列表支持按作者和标签筛选。两个条件可以一起用，点击清空后恢复全部笔记，不改变原有可见范围。
 
@@ -44,18 +44,38 @@ Design 提问“清空筛选后，列表从哪里开始显示？”时，可以�
 
 ## 安装
 
-需要 macOS、Git 和安装在 `/Applications/Orca.app` 的 Orca 1.4.321 或更新版本。插件使用 Orca 自带的命令行工具，无需单独安装 Node.js。
+需要 macOS 或 Windows 桌面版 Orca 1.4.321 或更新版本，以及本机 Git。插件使用 Orca 自带的命令行工具，无需单独安装 Node.js。
+
+### 从解压后的目录安装
+
+下载并解压源码包。终端进入含有 `orca-plugin.json` 的这一层，先执行 `orca plugin validate .` 和 `orca plugin check .`。核对来源、版本与访问权限后，可通过 Orca 的本地文件夹安装功能或 `orca plugin install . --environment local` 安装。遇到权限审批时先核对提示，只安装可信的副本。保留这个目录以便以后从本地更新。
+
+### 从社区目录安装（收录后）
+
+在 Orca 的插件设置搜索 **SDD Dashboard**，核对发布者为 **liuzhengliang**，选择 1.8.0 后安装。也可以在版本标签公开后使用下方的 Git URL。
 
 1. 在 Orca 进入 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.7.8**。阅读权限提示，信任后安装并启用。
+2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.8.0**。阅读权限提示，信任后安装并启用。
 
    ```text
-   https://github.com/liuzhengliang/sdd-dashboard.git#v1.7.8
+   https://github.com/liuzhengliang/sdd-dashboard.git#v1.8.0
    ```
 
 3. 打开一个本地工作区，点击底部状态栏的 **SDD Dashboard**。也可以在命令面板搜索 **SDD Dashboard**，或点右侧栏的仪表盘图标。
 
 首次打开完整看板时，插件会创建 `~/.orca/sdd-dashboard/SDD Dashboard.sddboard`。这个文件只用于打开看板，不保存聊天。如果此前安装过同名的本地版，建议先在插件设置中停用旧版。
+
+## 双平台使用与检查
+
+| 平台 | 查找 Orca CLI | 查找 Git | 新建与提交 |
+| --- | --- | --- | --- |
+| macOS | Orca 应用包的 `Contents/Resources/bin/orca` 或已注册的命令行工具 | 系统 Git、Homebrew 或 PATH | ⌘ K、⌘ Enter |
+| Windows | 安装目录的 `resources\bin\orca.exe` 或已注册的命令行工具 | Git for Windows 的 cmd、bin 或 PATH | Ctrl + K、Ctrl + Enter |
+
+- Windows 使用本机盘符路径。支持中文、空格和 Git 返回的正斜杠路径。避免将工作树放在网络共享、映射网络盘或 WSL 目录中。预览图片使用 Markdown 相对路径和正斜杠。
+- 找不到 Orca 命令时，在设置 → 通用 → Orca CLI 中注册工具，重启 Orca 后重试。Git 缺失时先安装 Git，再重新检查工作树。对目录、分支、实例或共享关系有疑问时插件会保留工作树。
+- 在独立的本地测试工程检查新建表单、项目与分支、工作树关联、.vibe 产物预览及清理预览。真实提交会发送给 FeatureDev。核对清理预览后可以取消。
+- macOS 上已验证本机 CLI 和插件加载。Windows 路径、Git 输出和快捷键有自动化用例，仍需在 Windows 桌面版上复核本机 CLI、文件和端到端交互。
 
 ## 准备 Bot
 
@@ -88,11 +108,11 @@ Design 提问“清空筛选后，列表从哪里开始显示？”时，可以�
 本仓库根目录就是插件目录，入口为 `orca-plugin.json` 和 `worker.mjs`。使用 Node.js 22 或更新版本、Git 与 Orca CLI。运行插件本身不要求安装 npm 依赖。
 
 ```sh
-node --test test/*.test.mjs
+node --test "test/*.test.mjs"
 orca plugin validate .
 orca plugin check .
 ```
 
-可选的浏览器回归测试需要 Playwright 和 Chromium，执行 `node --test browser-tests/*.mjs`。可用 `SDD_CHROME` 指定浏览器路径。测试默认使用模拟数据和临时目录。`SDD_REPORT` 可指定本地测试文档，`SDD_SHOTS` 可指定已有截图目录，请只使用示例数据。
+可选的浏览器回归测试需要 Playwright 和 Chromium，执行 `node --test "browser-tests/*.mjs"`。可用 `SDD_CHROME` 指定浏览器路径。测试默认使用模拟数据和临时目录。`SDD_REPORT` 可指定本地测试文档，`SDD_SHOTS` 可指定已有截图目录，请只使用示例数据。
 
 作者 [liuzhengliang](https://github.com/liuzhengliang) · [MIT](LICENSE) · [第三方依赖及声明](vendor/NOTICES.txt)

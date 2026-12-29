@@ -1,13 +1,14 @@
+import {treeIdentity,treeName,linksTree} from './platform.mjs'
 // A worktree path can be reused. Require the current instance as well as its
 // project and workspace id, including immediately before opening an artifact.
 import {hash,time} from './evidence.mjs'
 export const instance=w=>w.worktreeInstanceId||w.identity?.instanceId||''
 export const validTree=w=>w?.workspaceKind==='git'&&w.isMainWorktree===false&&!w.botHome&&!w.isArchived&&
-  !!w.path?.startsWith('/')&&!!w.repoId&&w.worktreeId===w.repoId+'::'+w.path&&!!instance(w)
+  treeIdentity(w)&&!!instance(w)
 const madeBy=(w,item)=>w.botOwner?.how==='created'&&!!item?.owner.botId&&
   w.botOwner.botId===item.owner.botId&&w.botOwner.originChatSessionId===item.chat?.id&&!!item.chat?.id
 const explicit=(w,item)=>w.linkedItems?.some(l=>(l.number??l.itemNumber)===item.number&&(!l.uid||l.uid===item.uid))||
-  item.links?.some(l=>[l.ref,l.worktreeId,l.id,l.path].some(x=>x&&(x===w.worktreeId||x===w.path)))
+  linksTree(item,w)
 const agrees=(w,item)=>!(w.bot&&w.bot!==item.owner.name)&&
   !(w.botOwner?.botId&&w.botOwner.botId!==item.owner.botId)&&
   !(w.botOwner?.originChatSessionId&&w.botOwner.originChatSessionId!==item.chat?.id)&&
@@ -16,6 +17,12 @@ const agrees=(w,item)=>!(w.bot&&w.bot!==item.owner.name)&&
 // Look up an existing Orca ID literally. Never take a path, branch or
 // project name from prose. A suffix such as "-old" or "/src" is not a match.
 function includesTreeId(text,id){
+  // CLI output and Markdown may use different separators for the same full ID.
+  if(/::[a-z]:[\\/]/i.test(id)){
+    const slash=s=>s.replaceAll('\\','/').replace(/::[a-z]:\//gi,m=>m.toUpperCase())
+    text=slash(text)
+    id=slash(id)
+  }
   const delimiter=/[\s`'"“”‘’【】《》()（）[\]{}<>，。；：、,;|*]/
   for(let at=text.indexOf(id);at!==-1;at=text.indexOf(id,at+1)){
     const end=at+id.length
@@ -31,7 +38,7 @@ function itemTree(item,events,trees){
   for(const e of events){
     if(e.actor?.kind!=='bot'||e.actor.botId!==item.owner.botId||e.actor.chatId!==item.chat.id)continue
     const text=e.kind==='made'?e.data?.description:e.kind==='commented'?e.data?.text:null
-    if(typeof text==='string'&&text.includes('::/'))own.push({text,at:time(e.at),made:e.kind==='made'})
+    if(typeof text==='string'&&text.includes('::'))own.push({text,at:time(e.at),made:e.kind==='made'})
   }
   if(!created||!own.length)return
   // A tree created first can be identified by its ID at item creation.
@@ -85,7 +92,7 @@ export function treeLinks(items,trees,bindings=new Map(),events=new Map()){
     return {treeId:tree?.worktreeId||'',treeInstance:tree?instance(tree):'',
       treeProof:tree?(chosen?'confirmed':tree===fallback?'comment':'linked'):'',treePending:!!item&&item.owner.name==='FeatureDev'&&!tree,
       path:tree?.path||'',missing:!!saved&&!selected&&!tree,repo:tree?.repo||'未关联项目',
-      slug:tree?.path.split('/').at(-1)||'未关联工作树',branch:tree?.branch?.replace(/^refs\/heads\//,'')||'',base:''}
+      slug:tree?treeName(tree.path):'未关联工作树',branch:tree?.branch?.replace(/^refs\/heads\//,'')||'',base:''}
   }
   function selectable(w,item){
     const candidates=matches.get(item?.number)?.linked||[]

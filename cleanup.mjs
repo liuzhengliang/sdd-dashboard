@@ -1,3 +1,4 @@
+import {linksTree as linked,command,nested,overlaps,physical,samePath,treeIdentity} from './platform.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {promises as fs} from 'node:fs'
@@ -48,28 +49,37 @@ export async function removedKeys(storage){
 }
 
 async function git(root,...args){
-  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('GIT_')))
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k)))
   env.GIT_TERMINAL_PROMPT='0'
   env.GIT_NO_LAZY_FETCH='1'
-  const {stdout}=await exec('/usr/bin/git',['--no-optional-locks','-c','core.fsmonitor=false','-C',root,...args],
-    {env,timeout:12000,maxBuffer:12*1024*1024,encoding:'utf8'})
+  const {stdout}=await exec(await command('git'),['--no-optional-locks','-c','core.fsmonitor=false','-C',root,...args],
+    {env,windowsHide:true,timeout:12000,maxBuffer:12*1024*1024,encoding:'utf8'})
   return stdout
 }
 const metadata=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs]
+export function verifyCheckout(list,ref,w,main){
+  const root=w.path
+  const entries=list.split('\0\0').map(x=>x.split('\0'))
+  const directory=row=>row[0].startsWith('worktree ')?row[0].slice(9):''
+  const matches=entries.filter(x=>overlaps(directory(x),root))
+  const record=matches[0]
+  if(matches.length!==1||!samePath(directory(record),root)||!samePath(directory(entries[0]),main.path)||
+     record===entries[0]||!record.includes('branch '+w.branch)||
+     !w.branch.startsWith('refs/heads/')||ref.trim()!==w.branch||record.some(x=>/^(locked|prunable)\b/.test(x))||
+     entries.some(x=>nested(root,directory(x))))fail('工作树已锁定、嵌套或与 Git 记录不一致。')
+  return record
+}
+
 async function inspectGit(w,main){
   const root=w.path
-  if(!path.isAbsolute(root)||root!==await fs.realpath(root)||main.path!==await fs.realpath(main.path)||
+  if(!await physical(root)||!await physical(main.path)||
      !(await fs.lstat(path.join(root,'.git'))).isFile())fail('无法核实工作树的真实目录。')
   const [list,ref,raw]=await Promise.all([
     git(main.path,'worktree','list','--porcelain','-z'),
     git(root,'symbolic-ref','HEAD'),
     git(root,'status','--porcelain=v1','-z','--untracked-files=all','--ignored=matching','--ignore-submodules=none')
   ])
-  const entries=list.split('\0\0').map(x=>x.split('\0'))
-  const record=entries.find(x=>x[0]==='worktree '+root)
-  if(entries[0]?.[0]!=='worktree '+main.path||record===entries[0]||!record?.includes('branch '+w.branch)||
-     !w.branch.startsWith('refs/heads/')||ref.trim()!==w.branch||record.some(x=>/^(locked|prunable)\b/.test(x))||
-     entries.some(x=>x[0].startsWith('worktree '+root+'/')))fail('工作树已锁定、嵌套或与 Git 记录不一致。')
+  const record=verifyCheckout(list,ref,w,main)
   const files=[],stats=[],lines=raw.split('\0')
   for(let i=0;i<lines.length&&lines[i];i++){
     const status=lines[i].slice(0,2),name=lines[i].slice(3)
@@ -99,7 +109,6 @@ async function inspectGit(w,main){
     fingerprint:hash([w.worktreeInstanceId,w.createdAt,dir.dev,dir.ino,record,raw,stats,reports])}
 }
 
-const linked=(item,w)=>item?.links?.some(l=>[l.ref,l.worktreeId,l.id,l.path].some(v=>v===w.worktreeId||v===w.path))
 const itemNum=l=>l.number??l.itemNumber
 const hasPeople=c=>!!(c?.shared||c?.groupId||c?.people?.length)
 const registered=(state,name)=>{
@@ -128,11 +137,11 @@ async function treePlan(row,state,blocked,prior){
     if(t.path&&await exists(t.path))blocked.push('原目录仍在，但无法核实 Orca 工作树，请先在 Orca 核对。')
     return {keep:t.path?'原工作树已不在本机列表，不处理目录。':'未关联工作树。'}
   }
-  const matches=state.trees.filter(w=>w.worktreeId===t.treeId||w.path===t.path)
+  const matches=state.trees.filter(w=>w.worktreeId===t.treeId||overlaps(w.path,t.path))
   const w=matches[0],main=state.trees.find(x=>x.isMainWorktree&&x.repoId===w?.repoId)
   const keep=reason=>({keep:reason,path:t.path,branch:t.branch})
   if(matches.length!==1||!main||!item||!uniqueRoot(row,state,prior)||w.isMainWorktree!==false||w.botHome||w.workspaceKind!=='git'||
-     w.bot!==t.owner||!w.repoId||w.worktreeId!==t.treeId||w.worktreeId!==w.repoId+'::'+t.path||w.path!==t.path||
+     w.bot!==t.owner||!w.repoId||w.worktreeId!==t.treeId||!treeIdentity(w)||!samePath(w.path,t.path)||
      w.branch===main.branch||w.branch!=='refs/heads/'+t.branch||!w.worktreeInstanceId)return keep('无法核实任务独占的工作树，保留目录和分支。')
   const links=w.linkedItems||[],owner=w.botOwner
   const created=owner?.how==='created'&&owner.botId===item.owner.botId&&owner.originChatSessionId===t.chatId
@@ -143,9 +152,9 @@ async function treePlan(row,state,blocked,prior){
     return keep('缺少事项与工作树的明确关联，保留目录和分支。')
   if(owner?.botId&&owner.botId!==item.owner.botId||owner?.originChatSessionId&&owner.originChatSessionId!==t.chatId||
     links.some(l=>itemNum(l)!==t.number||l.uid&&l.uid!==item.uid)||state.allRows.some(r=>r!==row&&
-    (r.t.treeId===w.worktreeId||r.t.path===w.path||linked(r.item,w))))
+    (r.t.treeId===w.worktreeId||overlaps(r.t.path,w.path)||linked(r.item,w))))
     return keep('其他任务也引用了这棵工作树，保留目录和分支。')
-  if(w.childWorktreeIds?.length||state.trees.some(x=>x.path.startsWith(w.path+'/')))blocked.push('工作树包含其他工作区，请先在 Orca 中核对。')
+  if(w.childWorktreeIds?.length||state.trees.some(x=>nested(w.path,x.path)))blocked.push('工作树包含其他工作区，请先在 Orca 中核对。')
   if(w.agents.length||w.unverifiableTerminalCount)blocked.push('工作树仍有 Agent 或无法确认状态的终端，请先在 Orca 中关闭。')
   let gitInfo
   try{gitInfo=await inspectGit(w,main)}catch(e){
@@ -381,7 +390,7 @@ export function cleanupService({storage,run,fresh,locked,invalidate,forget}){
         const receipt=await run(args)
         if(receipt?.removing||await exists(tree.path))fail('工作树尚未确认移除，请在 Orca 核对。')
         const list=await run(['worktree','ps','--limit','500'])
-        if(list.truncated||list.worktrees.some(w=>w.worktreeId===tree.id||w.path===tree.path))fail('工作树仍在列表中，请刷新后核对。')
+        if(list.truncated||list.worktrees.some(w=>w.worktreeId===tree.id||overlaps(w.path,tree.path)))fail('工作树仍在列表中，请刷新后核对。')
         steps.push('已移除工作树')
         steps.push(receipt?.branchDeleted===true?'已删除本地分支':receipt?.branchDeleted===false?
           (branch?'Orca 已保留本地分支，未确认可安全删除':'已保留本地分支'):'分支状态未确认，请在 Git 核对')

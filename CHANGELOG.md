@@ -1,5 +1,13 @@
 # SDD Dashboard 更新记录
 
+## v1.8.0
+
+- macOS 和 Windows 共用一个插件。自动寻找本机 Orca CLI 和 Git，看板入口保存在用户主目录。
+- 兼容 Windows 本地盘符、中文、空格和不同的路径分隔符。关联和打开工作树时保留原始 Orca ID，清理前复核 Git 主仓、实例、分支及嵌套关系。
+- macOS 用 ⌘ K、⌘ Enter。Windows 用 Ctrl + K、Ctrl + Enter。
+- 保留 FeatureDev 与各节点的派发、回复、确认规则。升级前先保留未提交的草稿。
+- 本机已验证 macOS 版。Windows 路径、命令选择及快捷键已做自动化检查，Windows 实机验收待完成。
+
 ## v1.7.8
 
 **从新建需求到接收交付，常用操作可以在同一个看板里完成。** 这份说明面向从 v1.3.2 升级的用户。
