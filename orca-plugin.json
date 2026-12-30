@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sdd-dashboard",
   "name": "SDD Dashboard",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "在 macOS 和 Windows 上新建需求、回复 FeatureDev、提交决定、查看七个节点与 Worker，预览 Markdown 与 Mermaid，按需求导出诊断和列表耗时，一键清除本机日志。",
   "engines": {
     "orca": ">=1.4.321"

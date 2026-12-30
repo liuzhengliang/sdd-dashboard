@@ -559,3 +559,13 @@ html[data-skin=dark] .historyChoices button[aria-pressed=true]{background:var(--
 .bindingBranch{display:flex;gap:5px;align-items:center;font:12px/1.5 var(--mono)}
 .bindingPath{font:12px/1.55 var(--mono);user-select:text;color:var(--mut);white-space:pre-wrap}
 .fileList .bindTree{align-self:center}
+
+.launchError:not([hidden]){display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);background:var(--peach);color:var(--ink);border-radius:8px;font-size:13px;overflow-wrap:anywhere}
+.launchError span{flex:1 1 190px}
+.launchPanel .launchEntry{margin:4px 12px;padding:6px 0;border-top:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+.launchPanel .launchEntry summary{display:flex;gap:8px;align-items:center;padding:6px 0;cursor:pointer}
+.launchPanel .launchEntry summary span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.launchPanel .launchEntry summary b{flex:none}
+.launchPanel .launchEntry small{color:var(--mut)}
+.launchPanel .launchEntry ul{padding:2px 0 0;list-style:none;line-height:1.7}
+.launchPanel .launchEntry li{padding:1px 0}

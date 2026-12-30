@@ -4,11 +4,11 @@
 
 SDD 指 Spec-Driven Development（规格驱动开发）。你在看板里说清楚要做什么、核对方案、决定是否继续。FeatureDev 负责派发，七个节点 Bot 负责各自的工作。每条需求有独立动态，可以回看某一次提问、某一轮审查和最后的交付记录。
 
-**v1.8.3** · macOS / Windows · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+**v1.8.4** · macOS / Windows · 简体中文 · [图文实操](EXAMPLES.md) · [操作与数据说明](REFERENCE.md) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
 
 ![示例看板中九条需求对应的项目、工作树、当前节点和状态](images/light.png)
 
-本版改进了独立子事项、CR 返工和 Bot 状态灯。运行记录有缺口时，点击流程条上的提示即可查看原因。
+本版修复新建需求时找不到看板发件工作区的问题。提交失败时可直接查看诊断日志，核对是否已发给 FeatureDev。
 
 ## 三分钟看懂怎么用
 
@@ -62,13 +62,13 @@ Design 提问“清空筛选后，列表从哪里开始显示？”时，可以�
 
 ### 从社区目录安装（收录后）
 
-在 Orca 的插件设置搜索 **SDD Dashboard**，核对发布者为 **liuzhengliang**，选择 1.8.3 后安装。也可以在版本标签公开后使用下方的 Git URL。
+在 Orca 的插件设置搜索 **SDD Dashboard**，核对发布者为 **liuzhengliang**，选择 1.8.4 后安装。也可以在版本标签公开后使用下方的 Git URL。
 
 1. 在 Orca 进入 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.8.3**。阅读权限提示，信任后安装并启用。
+2. 粘贴下面的地址，核对发布者为 **liuzhengliang**、版本为 **1.8.4**。阅读权限提示，信任后安装并启用。
 
    ```text
-   https://github.com/liuzhengliang/sdd-dashboard.git#v1.8.3
+   https://github.com/liuzhengliang/sdd-dashboard.git#v1.8.4
    ```
 
 3. 打开一个本地工作区，点击底部状态栏的 **SDD Dashboard**。也可以在命令面板搜索 **SDD Dashboard**，或点右侧栏的仪表盘图标。

@@ -146,6 +146,7 @@ function home(){
 }
 function previous(){
  if(sending)return
+ if(modal==='diagnosis'&&diagnosticView?.fromNew){diagnosticView=null;newDialog();return}
  if(modal){dismiss();return}
  if(drawer){
    const prior=tabs.pop()
@@ -645,7 +646,7 @@ async function confirmDelete(){
 function help(){
  const parts=[['chat','新建需求','填写需求描述，可指定目标项目和基准分支。提交后，Orca 会新开一段 FeatureDev 对话。'],['history','追踪每个节点','点顶部节点查看进度和回执。当前节点之前的步骤都显示「已完成」。最后一步 Merge 在事项结项后显示「已完成」。返工时，点沿用的节点可回看上次记录。FeatureDev 总结默认折叠。点「最新动态」可直达底部待确认卡，回答发送后可在原节点回看。展开 Worker 查看执行状态。「待验收」表示 Worker 已完成，Bot 还没发回回执。点「详细日志」查看工具状态和事项记录。派发回前面的节点时，可切换轮次。'],['branch','查看工作树与文档','点击工作树直接跳到对应目录。点击任务动态里的产物，预览当前 .vibe 文档。点击图表可放大、缩放和拖动，点「源码」可核对 Mermaid 内容。移除工作树后只能看保留的事项记录。'],['grid','任务从哪里来','看板读取本机 8 个 Bot 的事项和聊天。每个事项显示为一个任务，派发给子 Bot 的聊天归到对应节点。首页展示 FeatureDev 的事项和看板刚提交的需求。普通聊天在「Bot 记录」里查看。先按 Orca 的关联记录定位工作树，缺少关联时自动核对 FeatureDev 在事项里写的完整工作树 ID。有冲突时再手动核对。'],['trash','删除任务','永久删除时，先处理支线聊天，最后处理 FeatureDev。点「定位聊天」，在 Orca 原聊天的菜单里选「删除聊天」。看板会核对包括已关闭聊天在内的完整列表。保留历史可选「关闭并保留历史」。专用工作树另行确认，主聊天和共用聊天保留。'],['wait','待确认与刷新','直接在动态里回答 FeatureDev 的问题。可选推荐项，也可以自填，全部答完再提交。重要操作会再次请你核对。已发送后等待 Bot 回应，别重复提交。遇到无法核实的问题，可从原对话处理。']];
  parts.push(['pulse','诊断日志','打开需求点「诊断」，查看该需求的节点判定、状态变化和首条消息。侧栏底部的脉冲图标可查看全部需求和列表耗时。两处均可导出或清除对应的诊断日志，已导出的文件会保留。'])
- overlay('help',mh('SDD Dashboard','<span class="helpMeta"><span>开发者 <strong>liuzhengliang</strong></span><span>v1.8.3 · Orca 本机</span></span>')+`<div class="formbody">${parts.map(([ic,h,p])=>`<div class="infoBlock"><span class="helpico">${I(ic,19)}</span><div><b>${h}</b><p>${p}</p></div></div>`).join('')}<div class="row between"><span class="mut small">返回可逐层退回，首页会清除筛选。</span><button class="action prime" data-act="closeModal">知道了</button></div></div>`)
+ overlay('help',mh('SDD Dashboard','<span class="helpMeta"><span>开发者 <strong>liuzhengliang</strong></span><span>v1.8.4 · Orca 本机</span></span>')+`<div class="formbody">${parts.map(([ic,h,p])=>`<div class="infoBlock"><span class="helpico">${I(ic,19)}</span><div><b>${h}</b><p>${p}</p></div></div>`).join('')}<div class="row between"><span class="mut small">返回可逐层退回，首页会清除筛选。</span><button class="action prime" data-act="closeModal">知道了</button></div></div>`)
 }
 const exampleRequirement='订单列表支持按交付日期筛选'
 function newDialog(){
@@ -659,6 +660,7 @@ function newDialog(){
  <div class="editor"><textarea id="first" placeholder="例如，${exampleRequirement}" maxlength="3000" required>${esc(draftNew.text)}</textarea></div>
  <div class="formgrid"><div><label class="label" for="newRepo">目标项目</label><div class="field">${I('repo',16)}<select id="newRepo">${choice('','不指定项目',draftNew.repo)+choices}</select></div></div>
  <div><label class="label" for="base">基准分支</label><div class="field">${I('branch',16)}<input id="base" value="${esc(draftNew.base)}" autocomplete="off" maxlength="120" placeholder="可选，默认当前分支"></div></div></div>
+ <div class="launchError" role="alert" hidden><span></span><button class="link" data-act="diagnoseBoard">查看诊断日志</button></div>
  <div class="bottomline"><span id="recipient" role="status"></span><button data-act="create" class="action prime" disabled>${I('send',16)}<span>提交需求</span></button></div>
  </div>`);
  updateNew();$('#first').focus({preventScroll:true})
@@ -677,6 +679,7 @@ function updateNew(){
 }
 async function createTask(){
  if(sending||modal!=='new'||$('[data-act=create]').disabled)return
+ $('.launchError').hidden=true
  sending=true;updateNew()
  try{
    const {base,repo:project,text}=draftNew
@@ -688,7 +691,12 @@ async function createTask(){
    toast(result.chatId?'需求已发送给 FeatureDev。':'已发送给 FeatureDev，创建事项后将显示在首页。')
    await refresh(true)
    setTimeout(()=>refresh(true),3200)
- }catch(e){toast(tips(e)+' 请先核对原对话，避免重复发送。')}
+ }catch(e){
+   if(modal==='new'&&$('.launchError')){
+     $('.launchError span').textContent=tips(e)
+     $('.launchError').hidden=false
+   }else toast(tips(e))
+ }
  finally{sending=false;if(modal==='new')updateNew()}
 }
 async function sendChat(){

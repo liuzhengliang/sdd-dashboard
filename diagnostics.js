@@ -2,6 +2,25 @@
 let diagnosticView=null
 const viewMetrics=[]
 const diagnosticTime=at=>at?new Date(at).toLocaleString('zh-CN',{hour12:false}):'暂无同步'
+function launchPanel(list=[]){
+ if(!list.length)return ''
+ const labels={'preparing':'准备中断或尚未完成','blocked':'已拦截','unconfirmed':'投递未核实','notSent':'未发送','accepted':'已发送'}
+ const names={'board.sync':'同步看板','bot.list':'核对 FeatureDev','input.validate':'检查项目、分支和描述','chats.before':'读取原聊天',
+  'workspace.list':'核对工作区','workspace.prepare':'准备专用目录','board.open':'打开完整看板','workspace.wait':'等待工作区',
+  'worktree.list':'交叉核对工作树','repo.list':'核对文件夹项目','repo.add':'注册专用文件夹','terminal.list':'检查发件终端',
+  'terminal.create':'创建发件终端','terminal.reuse':'复用发件终端','orchestration.send':'派发给 FeatureDev',
+  'chats.after':'读取新聊天','chat.inbox':'核对消息','chat.link':'关联聊天','pending.save':'保存待建记录'}
+ const rows=list.map((a,i)=>{
+   const problem=a.status!=='accepted'
+   const steps=a.steps.map(s=>`<li><span>${s.ok?'✓':'!'} ${esc(names[s.name]||s.name)}${s.matches!=null?' · 匹配 '+esc(s.matches)+' 项':''} · ${esc(s.ms)} ms</span>${s.error?`<div>${esc(s.error.message)}</div>`:''}</li>`).join('')
+   return `<details class="launchEntry" ${i===0&&problem?'open':''}>
+     <summary><b>${esc(labels[a.status]||a.status)}</b><span>${esc(a.subject||'新建需求')}</span></summary>
+     <small>${esc(diagnosticTime(a.at))}${a.ms!=null?' · '+esc(a.ms)+' ms':''}</small>
+     ${a.error?`<p>${esc(a.error.message)}</p>`:''}<ul>${steps}</ul></details>`
+ }).join('')
+ return `<details class="diagFold launchPanel" ${list[0].status==='accepted'?'':'open'}>
+ <summary>${I('send',15)} 新建需求记录<small>最近 ${list.length} 次</small>${I('down',13)}</summary>${rows}</details>`
+}
 function diagnosticContent(d,task){
  const changed=d.steps.some(s=>s.mismatch)
  const warn=changed||d.issues.length||d.errors.length||d.matches===false
@@ -19,7 +38,7 @@ function diagnosticContent(d,task){
  const intro=`<section class="diagNotice ${warn?'flag':''}"><div>${I(warn?'notice':'tick',16)}<b>${esc(d.headline)}</b></div>
   ${findings?'<ul>'+findings+'</ul>':''}${d.priorProblem?`<small>报告包含上次异常记录 · ${esc(diagnosticTime(d.priorProblem))}</small>`:''}</section>`
  const a=d.launch
- const launchStatus=!a||a.source==='unavailable'?'未找到':a.status==='unconfirmed'?'投递未核实':a.status==='notSent'?'未发送':
+ const launchStatus=!a||a.source==='unavailable'?'未找到':a.status==='unconfirmed'?'投递未核实':a.status==='notSent'?'未发送':a.status==='preparing'?'准备中断或尚未完成':
    a.source==='inbox'?(a.dashboardMarker?'Orca 原消息':'终端派发 · 来源待核实'):a.matchedInbox===true?'已核对原消息':a.matchedInbox===false?'两份原文不同':'发送记录'
  const first=a?`<details class="diagFold"><summary>${I('chat',15)} ${task?'新建需求时的首条消息':'最近一次新建需求'}<small>${launchStatus}</small>${I('down',13)}</summary>
   ${a.id?`<small>${esc([a.at&&diagnosticTime(a.at),a.id].filter(Boolean).join(' · '))}</small>`:''}<pre>${esc(a.body||a.reason)}</pre></details>`:''
@@ -31,6 +50,7 @@ function diagnosticContent(d,task){
  return title+`<div class="diagBody scroll">${task?index:''}${intro}${task?'':index}
   ${rows?`<section class="diagGrid"><h3>节点判定 <small>${d.matches===true?'已复算 · 结果一致':d.matches===false?'复算结果有差异':'待建项'}</small></h3>${rows}</section>`:''}
   ${task?first:''}
+  ${launchPanel(d.launchAttempts)}
   ${performancePanel(d.performance,!task)}
   ${task?'':first}
   ${events?`<details class="diagFold"><summary>${I('history',15)} 状态变化<small>最近 ${d.history.length} 条</small>${I('down',13)}</summary><ul>${events}</ul></details>`:''}
@@ -42,7 +62,7 @@ function diagnosticContent(d,task){
 }
 async function openDiagnostics(t){
  $('#toast').classList.remove('seen')
- const view=diagnosticView={}
+ const view=diagnosticView={fromNew:modal==='new'}
  const args=t?{id:t.id,chatId:t.chatId,round:drawer?.round||t.round,
   screen:$$('.flowSteps [data-step]').map(x=>x.dataset.state),screenAt:lastUpdate,uiError:details?.error||unavailable||''}:{uiError:unavailable||''}
  overlay('diagnosis',mh('诊断日志')+loadingPanel(),'diagnosticModal')

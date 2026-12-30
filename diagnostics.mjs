@@ -1,6 +1,7 @@
 // This module only observes completed snapshots. It cannot send mail, approve
 // a decision or confer ownership. No reader of a report calls the Orca CLI.
 import {randomUUID} from 'node:crypto'
+import {launchHistory} from './launch-trace.mjs'
 import {promises as fs,readFileSync} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -205,6 +206,7 @@ function headline(row,issues,steps,check){
   return row?'未发现阻止推断完成的记录冲突。':'看板同步、需求状态和查询耗时'
 }
 export function createDiagnostics({run,storage,home,profiler}){
+  const attempts=launchHistory(storage)
   const launches=new Map(),logs=new Map(),pins=new Map(),targets=new Map(),syncs=[],actions=[]
   let lastAttempt=null,source,epoch=0,reset={at:0,tasks:{}}
   const ready=(async()=>{
@@ -223,6 +225,10 @@ export function createDiagnostics({run,storage,home,profiler}){
       if(!until||!box.launches?.length)continue
       for(let i=box.launches.length-1;i>=0;i--)if(time(box.launches[i].at)<=until)box.launches.splice(i,1)
     }
+  }
+  async function recordAttempt(data){
+    await ready
+    if(data.at>cutoff(data.chatId))await attempts.save(data)
   }
   function sent(data){
     if(data.at<=cutoff(data.chatId))return
@@ -327,6 +333,7 @@ export function createDiagnostics({run,storage,home,profiler}){
     if(lastAttempt?.chatId===row.t.chatId)lastAttempt=null
     for(let i=actions.length-1;i>=0;i--)if(actions[i].key===row.t.chatId)actions.splice(i,1)
     epoch++;pins.clear();targets.clear();source=null
+    if(row.t.chatId)await attempts.clear(row.t.chatId)
     if(row.item?.uid)await storage?.delete?.(key(row))
   }
   async function clear({token,scope}={}){
@@ -343,6 +350,7 @@ export function createDiagnostics({run,storage,home,profiler}){
       const keys=all?(await storage.keys()).filter(k=>/^diagnostic\.v1\.[a-f0-9]{64}$/.test(k)):[target.key]
       for(const k of keys)await storage.delete(k)
     }
+    if(all||chat&&!row.t.shared)await attempts.clear(all?undefined:chat)
     if(all)await profiler.clear()
     if(storage?.get)await storage.set(resetKey,next)
     reset=next
@@ -404,7 +412,13 @@ export function createDiagnostics({run,storage,home,profiler}){
       return {...info,launch:firstMessage(r,src,h),steps:explain(r,r.t.round,[]),issues:issueDetails(r,src.observed),
         history:h?.events||[],operations:actions.filter(a=>belongs(a,r))}
     })
-    const report={format:'sdd-diagnostics/1',createdAt:new Date().toISOString(),scope,requirements,
+    const journal=await attempts.read(row?(t.shared?'':t.chatId):undefined)
+    const prior=journal.launchAttempts.find(a=>a.status!=='blocked')
+    for(const a of journal.launchAttempts){
+      const linked=a.chatId&&subjects.find(r=>r.t.chatId===a.chatId&&!r.t.shared)
+      if(linked)a.requirement=identity(linked)
+    }
+    const report={...journal,format:'sdd-diagnostics/1',createdAt:new Date().toISOString(),scope,requirements,
       environment:{dashboard:version,platform:process.platform,os:os.release(),arch:process.arch,node:process.version},
       syncs:[...syncs],operations,performance,latestSync:src?.at||0,ui:{selected,screenAt,steps,uiError:String(uiError||'').slice(0,500)},
       agents:src?.bots||[],workerListPartial:src?.workers.partial,launch,
@@ -434,10 +448,15 @@ export function createDiagnostics({run,storage,home,profiler}){
       performance:{current:brief(current),slowest:slowest!==current?brief(slowest):null,
         count:performance.records.length,view:performance.views.at(-1)},
       at:src?.at||latest?.at,headline:report.conclusion,issues:issues.slice(0,10),steps,
-      matches:check?.matches,launch:launch&&pick(launch,'source status id at body reason matchedInbox dashboardMarker'),
+      launchAttempts:journal.launchAttempts.map(a=>({
+        ...pick(a,'at ms status subject failedStage error chatId compact'),
+        steps:a.steps.map(s=>pick(s,'name ms ok error matches delay count'))
+      })),
+      matches:check?.matches,launch:launch?pick(launch,'source status id at body reason matchedInbox dashboardMarker'):
+        prior?.body?{source:'dashboard',...pick(prior,'status at body')}:null,
       history:history.slice(-10).reverse().map(h=>({at:h.at,phase:h.phase,round:h.round,
         last:h.nodes.at(-1)?.slice(0,3),issue:h.issues[0]?.why})),
-      errors:[latest?.error?.message,report.storageError?.message,performance.saveError,report.ui.uiError,launch?.error?.message,
+      errors:[latest?.error?.message,report.storageError?.message,journal.launchStorageError?.message,performance.saveError,report.ui.uiError,launch?.error?.message,
         ...(latest?.errors||[]).slice(0,5).map(x=>[x.bot,x.scope,x.message].filter(Boolean).join(' · '))].filter(Boolean),
       warnings:(latest?.warnings||[]).slice(0,5),priorProblem:report.previousProblem?.at}
     pins.set(token,jsonCopy(report))
@@ -453,5 +472,5 @@ export function createDiagnostics({run,storage,home,profiler}){
     pins.delete(token)
     return out
   }
-  return {sent,observe,inspect,save,clear,forget,instrument,failed:(start,e)=>remember({at:Date.now(),ms:Date.now()-start,error:failure(e)})}
+  return {sent,recordAttempt,observe,inspect,save,clear,forget,instrument,failed:(start,e)=>remember({at:Date.now(),ms:Date.now()-start,error:failure(e)})}
 }

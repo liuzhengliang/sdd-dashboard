@@ -4,6 +4,8 @@ import {createWorkerTracker,attachWorkers} from './workers.mjs'
 import {readReportImage} from './report-images.mjs'
 import {createDecisions} from './decisions.mjs'
 import {createDiagnostics} from './diagnostics.mjs'
+import {beginAttempt,failure} from './launch-trace.mjs'
+import {createSender,boardPathMatches,boardPhysical} from './sender.mjs'
 import {createProfiler,processStart,processEnd} from './performance.mjs'
 import {evidenceStore,inboxArgs} from './evidence.mjs'
 import {treeLinks as makeLinks,treeService,instance} from './tree-links.mjs'
@@ -77,13 +79,13 @@ export async function prepareBoard(home){
   const parent=path.join(home,'.orca'), dir=path.join(parent,'sdd-dashboard')
   for(const folder of [parent,dir]){
     try{await fs.mkdir(folder,{mode:0o700})}catch(e){if(e.code!=='EEXIST')throw e}
-    if(!await physical(folder)||!(await fs.lstat(folder)).isDirectory())
+    if(!await boardPhysical(folder)||!(await fs.lstat(folder)).isDirectory())
       err('请检查看板目录，它必须是本机普通目录。')
   }
   const file=path.join(dir,'SDD Dashboard.sddboard')
   try{await fs.writeFile(file,'{}\n',{flag:'wx',mode:0o600})}catch(e){if(e.code!=='EEXIST')throw e}
   const info=await fs.lstat(file)
-  if(!info.isFile()||info.nlink!==1||!await physical(file))err('看板入口必须是本机普通文件。')
+  if(!info.isFile()||info.nlink!==1||!await boardPhysical(file))err('看板入口必须是本机普通文件。')
   return file
 }
 
@@ -114,7 +116,7 @@ async function readReport(row,name){
 }
 
 export function createService(orca,run=call,home=os.homedir()) {
-  let state,loading,clearing,sender,dispatching=false
+  let state,loading,clearing,dispatching=false
   const profiler=createProfiler(orca.storage,run)
   run=profiler.query
   const diagnostics=createDiagnostics({run,storage:orca.storage,home,profiler})
@@ -193,7 +195,7 @@ export function createService(orca,run=call,home=os.homedir()) {
     ]))
     if(truncated)warnings.push('工作树列表超过 500 项，部分关联可能不完整。')
     const projects=(projectList?.projects||trees.filter(w=>w.isMainWorktree).map(w=>({id:w.repoId,path:w.path,name:w.repo,kind:'git'})))
-      .filter(p=>local(p)&&p.kind==='git'&&!p.hidden&&!samePath(p.path,boardDir)&&path.isAbsolute(p.path||'')).map(p=>({
+      .filter(p=>local(p)&&p.kind==='git'&&!p.hidden&&!boardPathMatches(p.path,boardDir)&&path.isAbsolute(p.path||'')).map(p=>({
         id:p.id,name:p.name,path:p.path,base:trees.find(w=>w.isMainWorktree&&(w.repoId===p.id||samePath(w.path,p.path)))?.branch?.replace(/^refs\/heads\//,'')||''
       }))
     const bots=TEAM.flatMap(name=>{
@@ -398,30 +400,20 @@ export function createService(orca,run=call,home=os.homedir()) {
       closeNote:safe(row.item?.closeNote,4000),closedAt:Number(row.item?.closedAt)||0,
       question:safe(row.question),description:safe(row.description),hasMore:(row.log?.length||0)>log.length}
   }
-  // A handoff to a new Bot chat requires a sender. Use only a dedicated, empty
-  // terminal in the dashboard's own workspace. No command or input is sent to a shell.
-  async function senderHandle(){
-    const find=async()=> (await host('workspace.list')).workspaces.find(w=>local(w)&&samePath(w.path,boardDir))
-    let folder=await find()
-    if(!folder){await openBoard();folder=await find()}
-    if(!folder)err('请从状态栏打开 SDD Dashboard 完整看板后重试。')
-    const label='SDD Dashboard · 发件箱'
-    const terminals=(await run(['terminal','list','--worktree=path:'+boardDir])).terminals
-    if(sender&&terminals.some(t=>t.handle===sender&&(t.worktreeId===folder.id||samePath(t.worktreePath,boardDir))&&t.title===label&&!t.orphaned))return sender
-    const newTerminal=await run(['terminal','create','--worktree=path:'+boardDir,'--title='+label])
-    sender=newTerminal.terminal?.handle
-    if(!sender)err('未能创建看板发件箱。')
-    return sender
-  }
+  const senderHandle=createSender({host,run,dir:boardDir,prepare:()=>prepareBoard(home),open:openBoard})
   function textOf(text){
     if(typeof text!=='string'||!text.trim()||text.length>3000||text.includes('\0'))err('请填写 1 至 3000 字的消息。')
     return text.trim()
   }
-  async function once(key,fn){
+  async function once(key,fn,attempt){
     const now=Date.now()
     for(const [k,time] of recent)if(now-time>15000)recent.delete(k)
+    if(attempt)attempt.guard={busy:!!dispatching,duplicate:recent.has(key),cleaning:!!cleanup.busy()}
     if(cleanup.busy())err('任务正在删除，请稍后重试。')
-    if(dispatching||recent.has(key))err('刚处理过这条消息，请刷新核对，避免重复发送。')
+    if(dispatching||recent.has(key)){
+      if(attempt)attempt.status='blocked'
+      err(dispatching&&attempt?'上一条请求正在处理，请稍后核对。':'刚处理过这条消息，请刷新核对，避免重复发送。')
+    }
     dispatching=true
     recent.set(key,now)
     try {
@@ -429,60 +421,120 @@ export function createService(orca,run=call,home=os.homedir()) {
       if(state)state.data={...state.data,updated:0}
       return receipt
     }catch(error){
-      // Validation failures are correctable. Ambiguous deliveries remain
-      // reserved in private storage even across restarts.
-      if(key.startsWith('decision|'))recent.delete(key)
+      // Preflight failed before any send. Decisions have their own durable guard.
+      if(key.startsWith('decision|')||attempt&&!attempt.sendStartedAt)recent.delete(key)
       throw error
-    }finally{dispatching=false}
+    }finally{
+      if(attempt?.sendStartedAt)recent.set(key,Date.now())
+      dispatching=false
+    }
   }
-  async function create({bot:requested,project,base,text}){
-    const bot='FeatureDev'
-    if(requested!==undefined&&requested!==bot)err('新需求只能派发给 FeatureDev。')
-    if(!state)await sync()
-    // The Bot may have been renamed, duplicated or paused while the form was open.
-    const {bots}=await run(['bot','list'])
-    const targets=bots.filter(b=>b.name===bot&&!b.host)
-    if(targets.length!==1||targets[0].paused)err('请确认本机有且只有一个 FeatureDev，且未暂停。')
-    const projectRow=state.projects.find(p=>p.id===project)
-    if(project&&!projectRow)err('目标项目已变化，请重新选择。')
-    if(typeof base!=='string'||base.length>140||base&&(/[\s:~^?*\\[\x00-\x1f]/.test(base)||base.includes('..')||base.startsWith('-')))err('请检查基准分支名称。')
-    const message=textOf(text)
-    const body=message+(projectRow?'\n\n目标仓库：'+projectRow.name+'\n主仓路径：'+projectRow.path+'\n仓库 ID：'+projectRow.id+(base?'\n基准分支：'+base:''):'')
-    const instruction='本次通过 SDD Dashboard 跟进。需要我决定时，请在本聊天的同一事项上用「需要你」逐题列出问题、选项和推荐项。当前节点完成后，再单独询问是否进入下一节点。'
-    const subject=Array.from(message.replace(/\s+/g,' ')).slice(0,62).join('')
-    return once(['new',bot,body].join('\n'),async()=>{
-      const launch={source:'dashboard',at:Date.now(),subject,body:body+'\n\n'+instruction}
-      let receipt,before,from
-      try{
-        before=new Set((await getChats(bot)).map(c=>c.id))
-        launch.from=from=await senderHandle()
-        receipt=await run(['orchestration','send','--from='+from,'--to=bot:'+bot,'--chat','new','--type','handoff','--full','--subject='+subject,'--body-file','-'],launch.body)
-      }catch(e){
-        diagnostics.sent({...launch,status:from?'unconfirmed':'notSent',error:{message:e.message,code:e.code}})
+  async function create(input={},ctx){
+    const trace=beginAttempt(input)
+    const {record:a,step}=trace
+    a.bot='FeatureDev'
+    const {bot:requested,project,base,text}=input||{}
+    const bot=a.bot
+    const save=()=>diagnostics.recordAttempt(a)
+    let launch
+    try{
+      await step('board.sync',async s=>{
+        s.cached=!!state
+        if(!state)await sync()
+        s.projects=state.projects.length
+      })
+      await step('bot.list',async s=>{
+        if(requested!==undefined&&requested!==bot)err('新需求只能派发给 FeatureDev。')
+        const {bots}=await run(['bot','list'])
+        const targets=bots.filter(b=>b.name===bot&&!b.host)
+        s.matches=targets.length
+        s.paused=!!targets[0]?.paused
+        if(targets.length!==1||s.paused)err('请确认本机有且只有一个 FeatureDev，且未暂停。')
+        a.botId=targets[0].id
+      })
+      const projectRow=state.projects.find(p=>p.id===project)
+      const message=await step('input.validate',()=>{
+        if(project&&!projectRow)err('目标项目已变化，请重新选择。')
+        if(projectRow)a.project={name:projectRow.name,path:projectRow.path,id:projectRow.id}
+        if(typeof base!=='string'||base.length>140||base&&(/[\s:~^?*\[\x00-\x1f]/.test(base)||base.includes('..')||base.startsWith('-')))err('请检查基准分支名称。')
+        return textOf(text)
+      })
+      const body=message+(projectRow?'\n\n目标仓库：'+projectRow.name+'\n主仓路径：'+projectRow.path+'\n仓库 ID：'+projectRow.id+(base?'\n基准分支：'+base:''):'')
+      const instruction='本次通过 SDD Dashboard 跟进。需要我决定时，请在本聊天的同一事项上用「需要你」逐题列出问题、选项和推荐项。当前节点完成后，再单独询问是否进入下一节点。'
+      const subject=a.subject
+      a.body=body+'\n\n'+instruction
+      launch={source:'dashboard',at:a.at,attemptId:a.attemptId,subject,body:a.body}
+      return await once(['new',bot,body].join('\n'),async()=>{
+        await save()
+        const before=await step('chats.before',async s=>{
+          const ids=new Set((await getChats(bot)).map(c=>c.id))
+          s.count=ids.size
+          return ids
+        })
+        launch.from=a.from=await senderHandle(trace)
+        // No retry loop crosses this boundary, including an ambiguous timeout.
+        const checkTime=()=>{
+          if(ctx?.signal?.aborted||Date.now()-a.at>38000)err('发件准备超时，请重新提交。')
+        }
+        checkTime()
+        a.status='unconfirmed'
+        await save()
+        const receipt=await step('orchestration.send',async s=>{
+          checkTime()
+          a.sendStartedAt=Date.now()
+          const r=await run(['orchestration','send','--from='+a.from,'--to=bot:'+bot,'--chat','new','--type','handoff','--full','--subject='+subject,'--body-file','-'],a.body)
+          if(!r||typeof r!=='object'||r.ok===false||r.accepted===false)err('没有收到有效的发送回执。')
+          a.status='accepted'
+          a.acceptedAt=Date.now()
+          a.messageId=s.messageId=r.message?.id||r.messageId||r.id||''
+          a.to=s.to=r.message?.to_handle||r.to_handle||r.to||''
+          s.chatId=r.chatId||''
+          return r
+        },{to:'bot:FeatureDev',type:'handoff',chat:'new'})
+        const target=receipt.chatId||String(a.to).match(/^orca_session_id:([\w-]+)$/)?.[1]
+        let id=target&&!before.has(target)&&/^[\w-]+$/.test(target)?target:''
+        const after=await step('chats.after',async s=>{
+          const chats=await getChats(bot)
+          s.count=chats.length
+          return chats
+        }).catch(()=>[])
+        const fresh=after.filter(c=>!before.has(c.id)&&!c.home&&!c.closed)
+        if(!id&&a.messageId){
+          const matches=await mapLimit(fresh,3,async c=>step('chat.inbox',async s=>{
+            const inbox=await run(inboxArgs(c.id))
+            s.match=!!inbox?.messages?.some(m=>m.id===a.messageId&&m.from_handle===a.from&&m.to_handle==='orca_session_id:'+c.id&&m.type==='handoff')
+            return s.match?c.id:null
+          },{chatId:c.id}).catch(()=>null))
+          if(matches.filter(Boolean).length===1)id=matches.find(Boolean)
+        }
+        a.chatId=id
+        await step('chat.link',()=>{}, {candidates:fresh.length,via:id?(id===target?'receipt':'inbox'):'pending',chatId:id})
+        diagnostics.sent({...launch,status:'accepted',id:a.messageId,to:a.to,chatId:id,acceptedAt:a.acceptedAt})
+        if(id){
+          const key=pendingKey(id)
+          submitted.add(key)
+          await step('pending.save',()=>orca.storage?.set(key,Date.now())).catch(()=>{})
+        }
+        return {accepted:true,chatId:id}
+      },a)
+    }catch(e){
+      a.error=failure(e)
+      a.failedStage=a.status==='blocked'?'duplicate':e.code==='sender_workspace_missing'?'workspace.resolve':
+        a.steps.findLast(s=>s.error&&s.error.message===a.error.message)?.name||a.steps.at(-1)?.name||'input'
+      if(a.status==='accepted')return {accepted:true,chatId:a.chatId||''}
+      if(a.status==='blocked'){
+        delete a.body
         throw e
       }
-      const after=await getChats(bot).catch(()=>[])
-      const fresh=after.filter(c=>!before.has(c.id)&&!c.home&&!c.closed)
-      const messageId=receipt?.message?.id||receipt?.messageId||receipt?.id
-      const address=receipt?.message?.to_handle||receipt?.to_handle||receipt?.to
-      const target=receipt?.chatId||address?.match?.(/^orca_session_id:([\w-]+)$/)?.[1]
-      let id=target&&!before.has(target)&&/^[\w-]+$/.test(target)?target:''
-      if(!id&&messageId){
-        const matches=await mapLimit(fresh,3,async c=>{
-          const inbox=await run(inboxArgs(c.id)).catch(()=>null)
-          return inbox?.messages?.some(m=>m.id===messageId&&m.from_handle===from&&m.to_handle==='orca_session_id:'+c.id&&m.type==='handoff')?c.id:null
-        })
-        if(matches.filter(Boolean).length===1)id=matches.find(Boolean)
-      }
-      diagnostics.sent({...launch,status:'accepted',id:messageId||'',to:address||'',chatId:id,acceptedAt:Date.now()})
-      if(id){
-        const key=pendingKey(id)
-        submitted.add(key)
-        // A storage failure must not turn a delivered handoff into a retry.
-        await orca.storage?.set(key,Date.now()).catch(()=>{})
-      }
-      return {accepted:true,chatId:id}
-    })
+      a.status=a.sendStartedAt?'unconfirmed':'notSent'
+      diagnostics.sent({...launch,source:'dashboard',attemptId:a.attemptId,at:a.at,subject:a.subject,status:a.status,error:a.error})
+      const notice=a.sendStartedAt?'发送结果未核实，请先查看 FeatureDev 原聊天，避免重复发送。':'需求未发送。'
+      throw Object.assign(Error(notice+a.error.message),{code:a.error.code})
+    }finally{
+      a.finishedAt=Date.now()
+      a.ms=a.finishedAt-a.at
+      await save()
+    }
   }
   async function reply({id,text}){
     const row=await get(id), t=row.t, message=textOf(text)
