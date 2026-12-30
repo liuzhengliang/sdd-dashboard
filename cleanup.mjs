@@ -220,6 +220,10 @@ async function plan(state,id,mode,prior){
   const row=state.rows.get(id)
   if(!row||row.t.orphan)fail('任务已变化，请刷新后重试。')
   const {t,item}=row,blocked=[]
+  if(t.partial)blocked.push('仍有未核实的派发记录，保留聊天和工作树。')
+  if(t.nodes.some(n=>n.independent&&state.allRows.some(r=>r!==row&&r.t.chatId===n.chat&&
+    (r.busyWorkers||!closed(r.item?.status)||['working','permission','waiting','blocked'].includes(state.agents.get(n.chat)?.state)))))
+    blocked.push('关联的独立事项尚未结束，保留聊天和工作树。')
   if(state.incomplete)blocked.push('本机事项、对话或工作树记录不完整，请刷新后再试。')
   if(row.busyWorkers)blocked.push('关联的 Worker 仍在执行或状态待核实，请先确认任务已停止。')
   const cancel=!!item&&!closed(item.status)

@@ -1,4 +1,5 @@
 import {fileURLToPath} from 'node:url'
+import {sessionStates,botActivity} from './live.mjs'
 import {createWorkerTracker,attachWorkers} from './workers.mjs'
 import {readReportImage} from './report-images.mjs'
 import {createDecisions} from './decisions.mjs'
@@ -135,7 +136,7 @@ export function createService(orca,run=call,home=os.homedir()) {
       botOwner:w.botOwner,linkedItems:w.linkedItems,lastActivityAt:w.lastActivityAt,createdAt:w.createdAt,
       childWorktreeIds:w.childWorktreeIds,worktreeInstanceId:instance(w),
       liveTerminalCount:w.liveTerminalCount,unverifiableTerminalCount:w.unverifiableTerminalCount,
-      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,state:a.state,interrupted:a.interrupted===true,updatedAt:a.updatedAt,
+      agents:(w.agents||[]).map(a=>({id:a.orcaSessionId,paneKey:a.paneKey,state:a.state,interrupted:a.interrupted===true,updatedAt:a.updatedAt,
         agent:a.agentType||'',model:a.model||''}))
     }))}
   }
@@ -178,7 +179,7 @@ export function createService(orca,run=call,home=os.homedir()) {
   const getChats=async bot=>{
     const list=await run(['bot','chats','--bot',bot,'--all'])
     if(list.nextCursor||list.truncated||!Array.isArray(list.chats))err(bot+' 聊天列表不完整。')
-    return list.chats.map(c=>({id:c.id,bot,kind:c.kind,people:c.people,shared:c.shared,groupId:c.groupId,title:safe(c.title),home:c.home,closed:c.closed,lastActivityAt:c.lastActivityAt,lastAsked:safe(c.lastAsked),lastSaid:safe(c.lastSaid)}))
+    return list.chats.map(c=>({id:c.id,bot,kind:c.kind,people:c.people,shared:c.shared,groupId:c.groupId,title:safe(c.title),home:c.home,closed:c.closed,lastActivityAt:c.lastActivityAt,lastTurn:c.lastTurn,lastAsked:safe(c.lastAsked),lastSaid:safe(c.lastSaid)}))
   }
   async function load(full,phase){
     const warnings=[],errors=[],start=Date.now()
@@ -213,8 +214,13 @@ export function createService(orca,run=call,home=os.homedir()) {
       failed(i%2?'bot chats':'bot item list',bots[Math.floor(i/2)].name,e)
       warnings.push(short(e.message,120))
     }}))
+    // A partial list could turn a shared chat into a seemingly exclusive
+    // chat. Keep the previous frame on a transient failure; fresh() rejects.
+    const missingList=errors.find(e=>e.scope==='bot chats'||e.scope==='bot item list')
+    if(state&&missingList)err(missingList.bot+' 列表读取失败，请刷新。已保留上次同步的进度。')
     const pendingWorkers=chats.length?phase('workers',workerSnapshot).catch(()=>({rows:[],partial:true})):{rows:[],partial:false}
-    const agents=new Map(trees.flatMap(t=>t.agents.map(a=>[a.id,a])))
+    const agents=sessionStates(trees,chats)
+    botActivity(bots,chats,agents,errors,truncated)
     const events=new Map()
     items.sort((a,b)=>b.lastActivityAt-a.lastActivityAt)
     await phase('history',()=>mapLimit(items.slice(0,120),4,async item=>{
@@ -223,7 +229,7 @@ export function createService(orca,run=call,home=os.homedir()) {
     if(items.length>120)warnings.push('已读取最近 120 个事项的节点记录。')
     for(const no of eventsCache.keys())if(!events.has(no))eventsCache.delete(no)
     for(const c of chats)c.botId=bots.find(b=>b.name===c.bot)?.id
-    const observed=await phase('mail',()=>evidence.collect({items,chats,agents,run,mapLimit,warnings,full}))
+    const observed=await phase('mail',()=>evidence.collect({items,chats,agents,run,mapLimit,warnings,full,pendingWorkers}))
     const {treeLinks,board}=await phase('assemble',()=>{
       const treeLinks=makeLinks(items,trees,observed.bindings,truncated||featureDevIncomplete?undefined:events)
       return {treeLinks,board:assemble({items,chats,trees,projects,agents,events,treeLinks,...observed})}
@@ -348,6 +354,7 @@ export function createService(orca,run=call,home=os.homedir()) {
   }
   function target(row,i,r){
     if(i==null)return {id:row.t.chatId,bot:row.t.owner}
+    if(row.t.nodes.some(n=>n.i===i&&n.r===r&&n.independent))err('该聊天有独立事项，请从对应 Bot 的记录打开。')
     return {id:row.t.nodes.find(n=>n.i===i&&n.r===r)?.chat,bot:TEAM[i+1]}
   }
   async function openChat({id,i,r}){

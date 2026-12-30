@@ -39,7 +39,9 @@ function identity(w,d){
   if(parent&&!id(parent,'ctx_')||!creator&&!parent)return
   const at=stamp(d.dispatched_at||d.created_at)
   if(!at)return
-  return {creator,parent,at,workerChat:session(d.assignee_orca_session_id),
+  return {creator,parent,at,generation:d.consumer_generation||0,
+    originUid:typeof d.origin_ref==='string'?d.origin_ref.match(/^bot-item:([\w-]{1,160})$/)?.[1]||'':'',
+    workerChat:session(d.assignee_orca_session_id),
     message:d.for_message_id||'',retry:d.retry_of_dispatch_id||'',endedAt:stamp(d.completed_at)}
 }
 
@@ -155,13 +157,24 @@ export function attachWorkers(rows,workers,chats){
     }
     if(!valid)continue
     const options=byChat.get(root.creator)||[]
-    if(!options.length||options.some(x=>x.row!==options[0].row))continue
+    if(!options.length)continue
+    // An independently tracked sub-item keeps its Workers. A parent can
+    // also show one only if Orca names the exact handoff in this round.
+    const own=options.filter(x=>x.row.t.single)
+    const parent=options.filter(x=>x.node?.independent)
+    const split=own.length===1&&parent.length+1===options.length&&parent.length&&
+      parent.every(x=>x.row===parent[0].row)
+    if(!split&&options.some(x=>x.row!==options[0].row))continue
     const matches=options.filter(({node,start,end})=>root.at+999>=start&&root.at<end&&
+      (!node?.independent||root.message)&&
       (!root.message||!node||!node.verified||node.threadIds.includes(root.message)))
-    if(matches.length!==1)continue
-    const {node,row}=matches[0],holder=node||row
-    if(!groups.has(holder))groups.set(holder,[])
-    groups.get(holder).push({...w,depth,rootAt:root.at})
+    if(!split&&matches.length!==1)continue
+    for(const {node,row} of matches){
+      if(node?.independent&&matches.filter(x=>x.node?.independent).length!==1)continue
+      const holder=node||row
+      if(!groups.has(holder))groups.set(holder,[])
+      groups.get(holder).push({...w,depth,rootAt:root.at})
+    }
   }
   for(const row of rows){
     const {t}=row

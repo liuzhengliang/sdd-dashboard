@@ -41,6 +41,7 @@ async function fixture(t){
   switch(a.slice(0,2).join(' ')){
     case 'bot list':if(state.down)throw Error('本机 Orca 离线');return {bots:TEAM.map((name,i)=>({id:'b'+i,name,agent:i%2?'codex':'claude'}))}
     case 'worktree ps':return {worktrees:[]}
+    case 'orchestration run-list':return {runs:[]}
     case 'orchestration worker-list':return {workers:[]}
     case 'bot item':return a[2]==='list'?{items:structuredClone(state.items.filter(i=>i.owner.name===a[4]))}:
      {item:state.items.find(i=>i.number===+a[3]),events:[]}
@@ -76,16 +77,19 @@ async function fixture(t){
  return state
 }
 
-test('复现多个已回复且无已完成，区分收件箱和状态展示，支持刷新后及离线复算',async t=>{
+test('单个历史收件箱不完整仍可确认前置进度，保留明确的节点提示，支持刷新后及离线复算',async t=>{
  const s=await fixture(t)
  s.truncated='orca_session_id:PRD'
  const {inspect,save,board,api}=await s.open()
- assert.deepEqual(board.tasks[0].nodes.map(n=>n.state),['replied','replied','replied','wait'])
- const d=await inspect({screen:['replied','replied','replied','wait','unknown','unknown','unknown']})
+ assert.deepEqual(board.tasks[0].nodes.map(n=>n.state),['done','done','done','wait'])
+ assert.deepEqual(board.tasks[0].gapBots,['PRD'])
+ assert.equal(board.tasks[0].uncertain,false)
+ const d=await inspect({screen:['done','done','done','wait','idle','idle','idle']})
  assert.equal(d.matches,true)
  assert.equal(d.issues[0].bot,'PRD')
  assert.equal(d.issues[0].code,'inboxGap')
- assert.equal(d.steps[2].reason,'inferenceBlocked')
+ assert.equal(d.steps[2].reason,'advanced')
+ assert(d.steps.every(n=>!n.mismatch))
  assert.equal(d.launch.body,s.mail[0].body)
  assert.equal(d.launch.source,'inbox')
  assert.equal((await readdir(path.join(s.home,'Downloads'))).length,0)
@@ -211,7 +215,9 @@ test('慢查询逐段记录，重叠时间去重，缓存命中不会冒充一�
  assert.equal(d.performance.view.requestMs,2)
  assert.equal(perf.phases.find(p=>p.id==='lists').calls,16)
  assert.equal(perf.phases.find(p=>p.id==='history').calls,1)
- assert.equal(perf.phases.find(p=>p.id==='mail').calls,5)
+ assert.equal(perf.phases.find(p=>p.id==='mail').calls,6)
+ assert.equal(perf.queries.filter(p=>p.command==='orchestration inbox').length,5)
+ assert.equal(perf.queries.filter(p=>p.command==='orchestration run-list').length,1)
  assert.equal(perf.phases.find(p=>p.id==='base').calls,2)
  assert.equal(perf.queries.filter(q=>q.command==='bot chats').length,8)
  assert(perf.queries.some(q=>q.command==='bot item list'&&q.target==='PRD'&&q.count===0))

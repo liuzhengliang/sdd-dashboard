@@ -1,5 +1,6 @@
 import {TEAM,short} from './model.mjs'
-import {envelope,inboxArgs} from './evidence.mjs'
+import {inboxArgs} from './evidence.mjs'
+import {requestOf,runEnvelope,runArgs} from './run-mail.mjs'
 
 // The CLI is the only source. Never read provider files, private journals,
 // arguments or raw output. Treat even public messages as untrusted text.
@@ -55,15 +56,35 @@ function action(e){
 
 // Both reads are non-consuming. In particular, "orchestration check" would
 // acknowledge mail; "inbox --terminal" only lists the specified chat's mail.
-async function inbox(run,id){
-  try{
-    const target=handle(id)
-    const data=await run(inboxArgs(id))
-    const mail=data.messages.filter(m=>m?.to_handle===target&&(m.type==='handoff'||m.from_handle?.startsWith('orca_session_id:')))
-      .map(m=>({from:m.from_handle,id:m.id,thread:m.thread_id,request:envelope(m,id)?.request,at:when(m.created_at),type:m.type,
-        subject:safe(m.subject,260),text:m.type==='handoff'?'':safe(m.body,6400).trim()})).sort(byTime)
-    return {mail,truncated:!!(data.truncated||data.nextCursor||data.messages.length>=120)}
-  }catch{return {mail:[],truncated:true}}
+async function inbox(run,id,row){
+  const edges=new Map((row.route?.mail||[]).filter(e=>e.run&&e.to===id).map(e=>[e.id,e]))
+  const runs=[...new Set([...edges.values()].filter(e=>e.side==='to').map(e=>e.run))]
+  const mail=[],seen=new Set()
+  let truncated=runs.length>12
+  for(const source of ['',...runs.slice(-12)]){
+    try{
+      const data=await run(source?runArgs(source):inboxArgs(id))
+      if(data.truncated||data.nextCursor||data.messages.length>=120)truncated=true
+      for(const m of data.messages){
+        if(!m||seen.has(m.id))continue
+        const edge=edges.get(m.id),via=runEnvelope(m,when(m.created_at))
+        let from=m.from_handle
+        if(via){
+          if(!edge||via.invalid||via.side!==edge.side||via.run!==edge.run||via.type!==edge.type||
+             via.at!==edge.at||via.seq!==edge.seq||via.request!==edge.request||via.thread!==edge.thread||
+             via.peer!==(via.side==='to'?edge.from:edge.to)){
+            if(!source&&m.type==='handoff')truncated=true
+            continue
+          }
+          from=handle(edge.from)
+        }else if(source||m.to_handle!==handle(id)||m.type!=='handoff'&&!from?.startsWith('orca_session_id:'))continue
+        seen.add(m.id)
+        mail.push({from,id:m.id,thread:m.thread_id,request:requestOf(m),at:when(m.created_at),type:m.type,
+          subject:safe(m.subject,260),text:m.type==='handoff'?'':safe(m.body,6400).trim()})
+      }
+    }catch{truncated=true}
+  }
+  return {mail:mail.sort(byTime),truncated}
 }
 async function conversation(run,id){
   try{
@@ -87,12 +108,12 @@ const publicReplies=(mail,n,ids)=>mail.filter(m=>m.from===handle(n.chat)&&refers
 // public transcript. A chat reused across rounds can only supply scoped mail.
 async function nodeConversation(run,row,n,ids){
   const {t}=row
-  const {mail,truncated}=await inbox(run,n.chat)
+  const {mail,truncated}=await inbox(run,n.chat,row)
   const incoming=mail.filter(m=>m.from===handle(t.chatId)&&
     (m.type==='handoff'?ids.has(m.id):refers(m,ids)&&['status','reply','answer','question'].includes(m.type)))
   const shared=t.nodes.some(o=>o!==n&&o.chat===n.chat)
   const crossTalk=mail.some(m=>m.type==='handoff'&&(!ids.has(m.id)||m.from!==handle(t.chatId)))
-  const partial=shared||crossTalk||truncated||!n.verified
+  const partial=!!n.independent||shared||crossTalk||truncated||!n.verified
   const matched=incoming.some(m=>m.type==='handoff'&&m.id===n.dispatchIds.at(-1))
   const d=partial||!matched?null:await conversation(run,n.chat)
   return {incoming,partial,d}
@@ -102,10 +123,10 @@ async function nodeConversation(run,row,n,ids){
 // presentation data and can never create a receipt or change a node state.
 export async function detailContext(run,row,chats){
   const {t}=row
-  const messages=[],nodes=t.nodes.map(({chat,i,r,state,startedAt,lastAt})=>({i,r,state,startedAt,lastAt,canOpen:!!chat,replies:[],progress:[]}))
+  const messages=[],nodes=t.nodes.map(({chat,i,r,state,startedAt,lastAt,independent})=>({i,r,state,startedAt,lastAt,canOpen:!!chat&&!independent,replies:[],progress:[]}))
   if(!available(row,chats))return {nodes,messages}
   const [d,{mail}]=await Promise.all([conversation(run,t.chatId),
-    t.number&&t.owner==='FeatureDev'&&t.nodes.some(n=>n.chat)?inbox(run,t.chatId):{mail:[]}])
+    t.number&&t.owner==='FeatureDev'&&t.nodes.some(n=>n.chat)?inbox(run,t.chatId,row):{mail:[]}])
   for(const e of d?.entries||[]){
     const m=publicMessage(e)
     if(m)messages.push({user:m.kind==='user',text:short(m.text,2400),at:m.at})
@@ -123,7 +144,7 @@ export async function detailContext(run,row,chats){
       if(bytes>140000)break
       nodes[k].replies.unshift({text,at:m.at})
     }
-    if(!n.verified||!ids.size||t.nodes.some(o=>o!==n&&o.chat===n.chat))continue
+    if(n.independent||!n.verified||!ids.size||t.nodes.some(o=>o!==n&&o.chat===n.chat))continue
     pending.push({k,n,ids})
   }
   function addProgress(node,entries){
@@ -197,7 +218,7 @@ export async function taskLogs(run,row,chats,i,r){
     if(!validChat(chats,n.chat,bot))return empty('未关联到该节点的独立对话。')
     const ids=threads(row,n)
     if(!ids.size)return empty('缺少可核对的派发记录。')
-    const [stream,{mail}]=await Promise.all([nodeConversation(run,row,n,ids),inbox(run,t.chatId)])
+    const [stream,{mail}]=await Promise.all([nodeConversation(run,row,n,ids),inbox(run,t.chatId,row)])
     const {incoming}=stream
     const outgoing=publicReplies(mail,n,ids)
     // Do not mix undated tool runs from different rounds of a reused chat.

@@ -81,11 +81,19 @@ test('已选择进入下一步、收到其他类型的消息或派发归属不�
    const {t}=make([...ready,...more],[event('下一步？',2100,{ask}),accepted])
    assert.deepEqual(t.nodes.map(n=>n.state),['replied'])
  }
- for(const id of [root,child,'design']){
+ for(const id of [root,'design']){
    const {t}=make([...ready,design],[],{gaps:new Set([id])})
    assert(t.uncertain)
    assert.equal(t.nodes[0].state,'replied')
  }
+})
+test('早期 PRD 收件箱不全，后续明确派发 Design 时保留进度并指出缺口',()=>{
+ const {t}=make([first,reply(first,2300),design],[],{gaps:new Set([child])})
+ assert.equal(t.uncertain,false)
+ assert.deepEqual(t.gapBots,['PRD'])
+ assert.equal(t.nodes[0].state,'done')
+ assert.equal(t.nodes[0].verified,false)
+ assert.equal(t.at,1)
 })
 test('跨节点回派从实际交接另起一轮。迟到的旧回执保留在第一轮',()=>{
  const redo=send('design',5000)
@@ -101,10 +109,10 @@ test('冒充 owner 的模型评论、未知主体和 Bot 消息不能成为原�
  assert.equal(log[1].user,false);assert.equal(log[1].answers,undefined)
  assert.equal(log[2].user,true);assert.equal(log[2].answers,'e2010')
 })
-test('共享聊天、独立事项、群组、旧聊天、重复归属及方向错误一律不复用',()=>{
+test('共享聊天、独立事项归属冲突、群组、旧聊天、重复归属及方向错误一律不复用',()=>{
  for(const extra of [
    {items:[base,{...base,uid:'second',number:2}]},
-   {items:[base,{...base,uid:'second',number:2,owner:{name:'PRD'},chat:{id:child}}]},
+   {items:[base,{...base,uid:'second',number:2,owner:{name:'CR'},chat:{id:child}}]},
    ...[{home:true},{shared:true},{groupId:'group'},{people:['someone']},{lastActivityAt:20}].map(data=>({chats:chats.map(c=>c.id===child?{...c,...data}:c)})),
    {chats:[...chats,{id:child,bot:'CR'}]},
    {mail:[{...first,from:child,to:root}]},

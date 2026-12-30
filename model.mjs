@@ -55,7 +55,7 @@ export function assemble(input){
     const title=item?.title||short((chat?.title&&!chat.home?chat.title:'')||clean(chat?.lastAsked)||chat?.lastSaid||owner+' · 主对话',105)
     const t={id:item?'i'+item.number:'c'+id,number:item?.number||0,chatId:id||'',closed:!!chat?.closed,
       shared,owner,single:single?owner:'',title,at,round,state,phase:item?.status||a?.state||'',nodes,
-      uncertain:!!route?.uncertain,updated:Math.max(time(item?.lastActivityAt||item?.updatedAt||chat?.lastActivityAt),
+      uncertain:!!route?.uncertain,...(route?.retained&&{retained:true}),...(route?.partial&&{partial:true,gapBots:route.gapBots,pendingRun:!!route.pendingRun}),updated:Math.max(time(item?.lastActivityAt||item?.updatedAt||chat?.lastActivityAt),
         latest?.lastAt||0,time(agents.get(latest?.chat)?.updatedAt)),start:time(item?.createdAt||chat?.lastActivityAt),
       brief:short(brief,300),...wt}
     tasks.push({t,log,question:short(question,12000),description:short(item?.description||'',2500),chat,route})

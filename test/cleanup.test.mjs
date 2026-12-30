@@ -50,6 +50,7 @@ async function fixture(t,{gitTree=false,home=false,shared=false,open=false,chatO
     state.calls.push(args)
     const verb=args.slice(0,2).join(' ')
     if(verb==='bot list')return {bots:TEAM.map((name,i)=>({name,id:'bot'+i}))}
+    if(verb==='orchestration run-list'){assert.deepEqual(args.slice(2),['--limit','100','--full']);return {runs:[]}}
     if(verb==='orchestration worker-list')return {workers:state.workers||[]}
     if(verb==='orchestration dispatch-show')return {dispatch:state.dispatch}
     if(verb==='orchestration inbox')return {messages:state.mail.filter(m=>m.to_handle===args[3])}

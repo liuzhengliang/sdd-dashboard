@@ -1,17 +1,17 @@
 // Routing evidence only. Bodies, subjects, chat titles and model output never
 // enter this index. Poll scoped mailboxes, never consume or acknowledge mail.
+import {requestOf,runEnvelope,runReader,sessionId as chatId,validId} from './run-mail.mjs'
 import {createHash} from 'node:crypto'
 export const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
 export const time=v=>Number(v)>0?Number(v):typeof v==='string'?Date.parse(v)||0:0
-const chatId=s=>typeof s==='string'&&s.match(/^orca_session_id:([\w-]+)$/)?.[1]
-const validId=id=>typeof id==='string'&&/^msg_[\w-]{1,160}$/.test(id)
 const kinds=['handoff','status','reply','question','answer','escalation']
-const clean=m=>({id:m.id,from:m.from,to:m.to,type:m.type,at:m.at,seq:m.seq||0,thread:m.thread||'',request:m.request||''})
+const clean=m=>({id:m.id,from:m.from,to:m.to,type:m.type,at:m.at,seq:m.seq||0,thread:m.thread||'',request:m.request||'',
+  ...(m.run&&{run:m.run,side:m.side,proof:m.proof})})
 export function envelope(m,recipient){
   const from=chatId(m?.from_handle),to=chatId(m?.to_handle)
   if(!from||!to||!validId(m.id)||to!==recipient||!kinds.includes(m.type))return null
-  let request
-  try{request=(typeof m.payload==='string'?JSON.parse(m.payload):m.payload)?.botAnswer?.requestId}catch{}
+  const request=requestOf(m)
+  if(request==='conflict')return null
   return clean({from,to,id:m.id,type:m.type,at:time(m.created_at),seq:Number(m.sequence)||0,
     thread:validId(m.thread_id)?m.thread_id:'',request:validId(request)?request:''})
 }
@@ -19,12 +19,14 @@ export const inboxArgs=id=>['orchestration','inbox','--terminal','orca_session_i
 // Dashboard -> FeatureDev originates at a terminal. It must never be
 // considered a Bot -> Bot edge or change the inferred stage.
 function mailbox(data,c){
-  const rows=[],ignored=[],launches=[]
+  const rows=[],ignored=[],launches=[],runRows=[]
   for(const m of data.messages){
     const edge=envelope(m,c.id)
     if(edge){rows.push(edge);continue}
     if(!m){ignored.push({reason:'empty'});continue}
     const {id,type,from_handle:from,to_handle:to,created_at:at,thread_id:thread}=m
+    const relay=runEnvelope(m,time(at))
+    if(relay&&relay.side==='from'&&relay.peer===c.id){runRows.push(relay);continue}
     const initial=c.bot==='FeatureDev'&&type==='handoff'&&/^term[_:]/.test(from)&&
       chatId(to)===c.id&&validId(id)&&typeof m.body==='string'
     if(initial)launches.push({id,from,to,at,subject:m.subject,body:m.body})
@@ -32,24 +34,26 @@ function mailbox(data,c){
       !validId(id)?'invalidId':'unsupportedType'
     ignored.push({id,type,from,to,at,thread,reason})
   }
-  return {rows,ignored,launches,ts:Date.now(),count:data.messages.length,
+  return {rows,runRows,ignored,launches,ts:Date.now(),count:data.messages.length,
     truncated:!!(data.truncated||data.nextCursor||data.messages.length>=120),
     limitReached:data.messages.length>=120,hasNext:!!data.nextCursor,reportedTruncated:!!data.truncated}
 }
 const byTime=(a,b)=>a.at-b.at||a.seq-b.seq
 const exclusive=c=>c&&!c.shared&&!c.groupId&&!c.people?.length&&!c.home
-const edgeKey=m=>JSON.stringify(clean(m))
+// v1.8.2 did not keep top-level requestId when it repeated the thread.
+const edgeKey=m=>JSON.stringify(clean(m.request===m.thread?{...m,request:''}:m))
 
 // Preserve conflicts rather than picking the last record. Thread ids identify
 // a conversation, a botAnswer.requestId identifies the actual answered mail.
-export function routeMail({items,chats,mail=[],gaps=new Set(),agents=new Map(),trace}){
-  const byChat=new Map(),dupes=new Set(),owners=new Map(),senders=new Map()
+export function routeMail({items,chats,mail=[],unresolved=[],confirmed=new Set(),gaps=new Set(),agents=new Map(),trace}){
+  const byChat=new Map(),dupes=new Set(),owners=new Map(),byItemChat=new Map(),senders=new Map()
   for(const c of chats){
     if(byChat.has(c.id))dupes.add(c.id)
     byChat.set(c.id,c)
   }
   for(const item of items){
     const id=item.chat?.id
+    if(id)byItemChat.set(id,item)
     if(id)owners.set(id,(owners.get(id)||0)+1)
   }
   const unique=new Map(),conflicts=new Set()
@@ -75,9 +79,10 @@ export function routeMail({items,chats,mail=[],gaps=new Set(),agents=new Map(),t
     // Record the actual guard that fired. A missing inbox and a reused chat
     // both disable inference, but call for very different investigations.
     const route={shared:false,uncertain:false,nodes:[],events:[],mail:[],issues:[]}
-    const seenIssues=new Set()
+    const seenIssues=new Set(),questionable=[]
     function flag(code,chat=root,m){
       route.uncertain=true
+      questionable.push({code,chat,m})
       const key=JSON.stringify([code,chat])
       if(seenIssues.has(key))return
       seenIssues.add(key)
@@ -103,8 +108,15 @@ export function routeMail({items,chats,mail=[],gaps=new Set(),agents=new Map(),t
       if(time(item.createdAt)>m.at+999){trace?.('beforeItem',m);continue} // Orca serializes mail to seconds.
       const i=stages.indexOf(sub.bot)
       if(i<0){trace?.('unknownBot',m);continue}
+      // Participation and ownership are independent. A private Bot may
+      // maintain its own issue. Only this handoff's thread belongs here.
+      const own=byItemChat.get(child)
+      const independent=!!own&&owners.get(child)===1&&own.uid&&own.uid!==item.uid&&
+        own.owner?.name===sub.bot&&(!own.owner.botId||!sub.botId||own.owner.botId===sub.botId)&&
+        !own.chat.gone&&!own.shared&&!own.groupId&&!own.people?.length&&
+        !own.chat.shared&&!own.chat.groupId&&!own.chat.people?.length
       const blocked=!exclusive(sub)?(sub.home?'homeChat':'sharedChat'):
-        owners.has(child)?'childItem':dupes.has(child)?'duplicateChat':conflicts.has(child)?'mailConflict':
+        own&&!independent?'childItem':dupes.has(child)?'duplicateChat':conflicts.has(child)?'mailConflict':
         senders.get(child)?.size!==1||!senders.get(child)?.has(root)?'otherSender':
         time(sub.lastActivityAt)>0&&time(sub.lastActivityAt)<time(item.createdAt)?'oldChat':''
       if(outward&&m.type==='handoff'){
@@ -113,9 +125,11 @@ export function routeMail({items,chats,mail=[],gaps=new Set(),agents=new Map(),t
         if(!current||current.i!==i||current.chat!==child){
           if(current&&i<=current.i)round++
           current={i,r:round,chat:child,startedAt:m.at,lastAt:m.at,seq:m.seq||0,summary:'',failed:false,
-            verified:!gaps.has(child)&&!gaps.has(root),dispatchIds:[],threadIds:[],replyAt:0,lastSent:0}
+            ...(independent&&{independent:true}),verified:!gaps.has(child)&&!gaps.has(root),dispatchIds:[],threadIds:[],replyAt:0,lastSent:0}
           route.nodes.push(current)
         }
+        if(independent)trace?.('participation',m,round)
+        if(m.run)trace?.('runResolved',m,round)
         if(gaps.has(child))flag('inboxGap',child,m)
         claimed.add(child)
         current.dispatchIds.push(m.id)
@@ -149,18 +163,40 @@ export function routeMail({items,chats,mail=[],gaps=new Set(),agents=new Map(),t
       }else trace?.('olderThread',m,n.r)
       route.mail.push(clean(m))
     }
+    for(const u of unresolved)if(u.root===root&&u.at+999>=time(item.createdAt))flag(u.code,u.child||root,u)
+    // A later verified dispatch is evidence of current progress even if
+    // one earlier inbox is incomplete. Keep that gap visible and protect
+    // destructive operations. A conflict at the root never gets downgraded.
+    if(questionable.length&&current){
+      const local=questionable.every(({code,chat,m})=>m&&chat!==root&&
+        ['inboxGap','runUnknown','runGap'].includes(code))
+      if(local){
+        route.gapBots=[...new Set(route.issues.map(e=>e.bot).filter(Boolean))]
+        route.partial=true
+        // If the missing handoff is newer than CR, don't move CR's
+        // progress forward or attach a new question to that previous step.
+        route.pendingRun=questionable.some(({code,m})=>code==='runUnknown'&&
+          (m.at>current.startedAt||m.at===current.startedAt&&m.seq>=current.seq))
+        route.uncertain=!current.verified||!questionable.every(({m})=>
+          m.at<current.startedAt||m.at===current.startedAt&&m.seq&&m.seq<current.seq)
+      }
+    }
+    // A read outage must not turn an earlier verified advance back into
+    // a mere reply. Only keep an exact previously accepted sequence.
+    if(route.uncertain&&current&&questionable.every(q=>['inboxGap','runGap'].includes(q.code))&&
+       route.nodes.every(n=>n.dispatchIds.every(id=>confirmed.has(id))))route.retained=true
     for(const [index,n] of route.nodes.entries()){
       // The last stage has no next handoff. Only a completed item closes
       // the current Merge, never an earlier round or a preview on its own.
       const advanced=route.nodes[index+1]?.r===n.r
       const delivered=n===current&&n.i===stages.length-1&&item.status==='done'
-      if(!route.uncertain&&(advanced||delivered)){
+      if((!route.uncertain||route.retained)&&(advanced||delivered)||route.pendingRun&&advanced){
         n.state='done'
         n.reason=advanced?'advanced':'delivered'
         continue
       }
       const a=agents.get(n.chat)
-      const live=n===current&&(!a?.updatedAt||time(a.updatedAt)+999>=n.lastSent)
+      const live=n===current&&!route.pendingRun&&(!a?.updatedAt||time(a.updatedAt)+999>=n.lastSent)
       const active=live&&['in_progress','working','waiting','planned'].includes(item.status)
       const set=(state,reason)=>{n.state=state;n.reason=reason}
       if(live&&a?.interrupted&&!n.replyAt)set('interrupted','interrupted')
@@ -197,11 +233,12 @@ export function evidenceStore(storage){
     local.delete(key(row.item))
     await storage?.delete?.(key(row.item))
   }
-  const memo=new Map()
-  async function collect({chats,items,agents,run,mapLimit,warnings,full}){
+  const memo=new Map(),runs=runReader()
+  async function collect({chats,items,agents,run,mapLimit,warnings,full,pendingWorkers}){
     const roots=items.filter(t=>t.owner?.name==='FeatureDev'&&t.chat?.id&&t.uid)
     const mail=[],saved=new Map(),gaps=new Set(),bindings=new Map(),inboxes=new Map(),storageErrors=new Map()
-    const result={mail,gaps,bindings,saved,inboxes,storageErrors}
+    const confirmed=new Set()
+    const result={mail,gaps,bindings,saved,inboxes,storageErrors,confirmed}
     if(!roots.length)return result
     await mapLimit(roots,4,async item=>{
       try{
@@ -209,7 +246,10 @@ export function evidenceStore(storage){
         saved.set(item.number,data)
         if(data.tree)bindings.set(item.number,data.tree)
         if(Array.isArray(data.mail))for(const m of data.mail){
-          if(m&&[m.from,m.to].includes(item.chat.id)&&validId(m.id)&&Number.isFinite(m.at)&&m.at>0)mail.push(clean(m))
+          if(m&&[m.from,m.to].includes(item.chat.id)&&validId(m.id)&&Number.isFinite(m.at)&&m.at>0){
+            mail.push(clean(m))
+            if(m.type==='handoff'&&m.from===item.chat.id)confirmed.add(m.id)
+          }
         }
       }catch(e){storageErrors.set(item.chat.id,e.message);gaps.add(item.chat.id);warnings.push('无法恢复本地关联，请刷新后核实。')}
     })
@@ -237,6 +277,7 @@ export function evidenceStore(storage){
         mail.push(...entry.rows)
       }catch(e){inboxes.set(c.id,{error:String(e.message||e),code:e.code,ms:Date.now()-start});gaps.add(c.id)}
     })
+    result.unresolved=await runs({mail,inboxes,run,mapLimit,full,workers:(await pendingWorkers)?.rows,roots,chats,agents,warnings})
     if(gaps.size)warnings.push('部分编排记录不可用或不完整，仅显示可核对的交接。')
     return result
   }
@@ -245,7 +286,11 @@ export function evidenceStore(storage){
       const {item,t,route}=row
       if(!item?.uid||!item.chat?.id||!route||route.shared||route.uncertain||!saved.has(item.number))continue
       const before=saved.get(item.number),after={...before}
-      if(route.mail.length)after.mail=route.mail.slice(-400)
+      if(route.mail.length){
+        // Preserve already verified edges when one historical inbox is partial.
+        const old=route.partial&&Array.isArray(before.mail)?before.mail:[]
+        after.mail=[...new Map([...old,...route.mail].map(m=>[m.id,m])).values()].sort(byTime).slice(-400)
+      }
       if(t.treeId&&t.treeProof&&t.treeInstance)after.tree={id:t.treeId,instance:t.treeInstance,proof:t.treeProof}
       if(JSON.stringify(before)!==JSON.stringify(after)){
         try{await write(item,after)}catch{warnings.push('本地关联保存失败，下次刷新将重新核对。')}

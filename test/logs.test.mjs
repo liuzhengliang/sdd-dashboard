@@ -37,6 +37,7 @@ function setup({mid=false,events=[dispatch('msg_a'),comment('是否开始',{ask}
    calls.push(args)
    switch(args.slice(0,2).join(' ')){
      case 'bot list':return {bots:TEAM.map(name=>({name,id:name}))}
+     case 'orchestration run-list':return {runs:[]}
      case 'orchestration worker-list':return {workers:[]}
      case 'worktree ps':return {worktrees:[]}
      case 'bot chats':return {chats:chats.filter(c=>c.bot===args[3])}
@@ -62,7 +63,8 @@ function setup({mid=false,events=[dispatch('msg_a'),comment('是否开始',{ask}
 test('按需加载，详情只读一次主收件箱并按线程归入各节点。保留题目、回复事件、时间和结项信息',async()=>{
  const {service,calls,detail}=setup()
  await service['board.load']()
- const read=()=>calls.filter(a=>a[0]==='orchestration'&&a[1]!=='worker-list'||a[0]==='agent')
+ assert.equal(calls.filter(a=>a[0]==='orchestration'&&a[1]==='run-list').length,1)
+ const read=()=>calls.filter(a=>a[0]==='orchestration'&&!['worker-list','run-list'].includes(a[1])||a[0]==='agent')
  assert.deepEqual(read().map(x=>x[3]).sort(),[handle(root),handle(child)].sort())
  assert(read().every(x=>x[1]==='inbox'))
  calls.length=0

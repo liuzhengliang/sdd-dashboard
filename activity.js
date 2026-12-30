@@ -14,7 +14,7 @@ function activityHeader(t,d){
 // Progress follows the selected round. Links point to real deliveries only.
 const nodeFor=(t,i,r=t.round)=>t.nodes.find(n=>n.i===i&&n.r===r)
 function stepProgress(t,i,r=t.round,record=nodeFor(t,i,r)){
- const done=!t.single&&!t.uncertain&&t.nodes.some(n=>n.r===r&&n.i>i)
+ const done=!t.single&&(!t.uncertain||t.pendingRun||t.retained)&&t.nodes.some(n=>n.r===r&&n.i>i)
  const state=done?'done':record?.state||(t.uncertain&&r===t.round?'unknown':'idle')
  if(done&&!record)record=t.nodes.findLast(n=>n.r<r&&n.i===i)
  return {state,record}
@@ -22,10 +22,11 @@ function stepProgress(t,i,r=t.round,record=nodeFor(t,i,r)){
 function flowStrip(t,d,nodes){
  const rounds=[...new Set([...t.nodes.map(n=>n.r),t.round])].sort((a,b)=>b-a)
  const steps=route(t)
- const pending=t.uncertain&&d.round===t.round
+ const pending=(t.uncertain||t.partial)&&d.round===t.round
+ const gap=t.gapBots?.length?t.gapBots.join('、')+' 记录待核实':'节点待核实'
  return `<section class="flowStrip">
  <div class="flowLabel"><strong>${t.single?'独立对话':'执行流程'}</strong>${t.single?'':`<span>${rounds.length>1?'本轮':''}已派发 ${nodes.length} / ${steps.length}</span>`}
- ${pending?`<button class="pendingNode" ${cmd('diagnose',t)} title="查看诊断日志">节点待核实 ${I('right',12)}</button>`:''}
+ ${pending?`<button class="pendingNode" ${cmd('diagnose',t)} title="查看诊断日志">${esc(gap)} ${I('right',12)}</button>`:''}
  ${rounds.length>1?`<select id="round" aria-label="执行轮次">${rounds.map(r=>choice(r,'第 '+r+' 轮',d.round)).join('')}</select>`:''}
  <button data-act="latest" title="跳到本轮最后一条动态">最新动态 ${I('down',14)}</button></div>
  <nav class="flowSteps ${t.single?'solo':''}" aria-label="执行流程">${steps.map(i=>{

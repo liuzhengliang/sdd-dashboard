@@ -10,7 +10,7 @@ const key='diagnosis.performance.v1'
 const labels={base:'Bot 和工作树列表',lists:'事项和聊天列表',history:'事项历史',mail:'编排消息',
   workers:'Worker 查询（并行）',assemble:'关联与节点判定',wait:'等待 Worker 收尾',
   local:'工作树核对与列表整理',logs:'诊断记录'}
-const size=r=>['bots','worktrees','items','chats','events','messages','workers','entries'].map(k=>r?.[k]?.length).find(Number.isInteger)
+const size=r=>['bots','worktrees','items','chats','events','messages','workers','entries','runs'].map(k=>r?.[k]?.length).find(Number.isInteger)
 const active=()=>context.getStore()?.query
 export function processStart(){const q=active();if(q)q.started=now()}
 export function processEnd(bytes){
@@ -35,7 +35,7 @@ function describe(args){
   const [family,action,op]=args,bot=args.indexOf('--bot')
   const command=args.slice(0,family==='bot'&&action==='item'?3:2).join(' ')
   const target=bot>=0?args[bot+1]:op==='show'?args[3]:
-    ['inbox','dispatch-show'].includes(action)?args[3]:action==='read'?op:''
+    ['inbox','dispatch-show','run-show'].includes(action)?args[3]:action==='read'?op:''
   return {command,target:target||'',continued:args.includes('--cursor')||args.includes('--after')}
 }
 export function createProfiler(storage,run){

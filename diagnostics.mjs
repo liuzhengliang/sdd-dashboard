@@ -19,7 +19,12 @@ const codes={
   sharedChat:'事项或聊天由多人共用',
   wrongOwner:'事项归属和当前 FeatureDev 的身份不一致',
   mailConflict:'消息 ID 或时间无效，或同一 ID 对应不同记录',
-  childItem:'子聊天同时绑定了独立事项',
+  childItem:'子聊天的事项归属冲突或不唯一',
+  participation:'子 Bot 有独立事项，仅关联本次派发及回执',
+  runResolved:'已通过原消息、会话或编排记录核实派发来源',
+  runUnknown:'编排地址缺少可核实的原始会话，未推断派发',
+  runConflict:'同一编排消息的来源冲突，未推断派发',
+  runGap:'编排收件箱查询失败或记录不完整',
   otherSender:'子聊天的派发来源不唯一或不匹配',
   oldChat:'子聊天最后活动时间早于事项创建时间',
   ambiguousOrder:'两个不同节点派发时间与序号相同，先后顺序不明',
@@ -59,7 +64,7 @@ const pick=(o,keys)=>Object.fromEntries(keys.split(' ').filter(k=>o?.[k]!==undef
 function summary(row){
   const {t}=row
   return {phase:t.phase,state:t.state,round:t.round,uncertain:t.uncertain,shared:t.shared,
-    issues:row.route?.issues||[],nodes:t.nodes.map(n=>pick(n,'i r chat state reason verified startedAt lastSent replyAt dispatchIds threadIds workerState workerCount'))}
+    issues:row.route?.issues||[],nodes:t.nodes.map(n=>pick(n,'i r chat state reason verified independent startedAt lastSent replyAt dispatchIds threadIds workerState workerCount'))}
 }
 
 // Limit the replay to this item's endpoints. Keep competing references and
@@ -76,8 +81,10 @@ function capture(row,source){
   const chatInfo=chats.filter(c=>ids.has(c.id)).map(c=>({
     ...pick(c,'id bot botId kind home shared groupId closed lastActivityAt'),people:c.people?.length?[true]:[]
   }))
-  const references=items.filter(x=>x!==row.item&&ids.has(x.chat?.id))
-    .map(x=>({number:x.number,chat:{id:x.chat.id},owner:{name:'reference'}}))
+  const references=items.filter(x=>x!==row.item&&ids.has(x.chat?.id)).map(x=>({
+    ...pick(x,'number uid createdAt closedAt status shared groupId'),people:x.people?.length?[true]:[],
+    chat:{...pick(x.chat,'id gone shared groupId'),people:x.chat.people?.length?[true]:[]},
+    owner:pick(x.owner,'name botId')}))
   const item={...pick(row.item,'uid number status version lastEventId createdAt updatedAt closedAt shared groupId'),
     owner:pick(row.item?.owner,'botId name'),chat:pick(row.item?.chat,'id gone kind'),people:row.item?.people?.length?[true]:[]}
   const group=new Set(workers.rows.filter(w=>ids.has(w.creator)).map(w=>w.dispatchId))
@@ -85,12 +92,15 @@ function capture(row,source){
     changed=false
     for(const w of workers.rows)if(w.parent&&group.has(w.parent)&&!group.has(w.dispatchId)){group.add(w.dispatchId);changed=true}
   }
-  const input={items:[item,...references],chats:chatInfo,agents:[...agents].filter(([id])=>ids.has(id)),
+  const input={items:[item,...references],chats:chatInfo,
+    confirmed:[...(observed.confirmed||[])].filter(id=>relatedIds.has(id)),
+    unresolved:(observed.unresolved||[]).filter(u=>u.root===root),agents:[...agents].filter(([id])=>ids.has(id)),
     mail,gaps:[...observed.gaps].filter(id=>ids.has(id)),workers:workers.rows.filter(w=>group.has(w.dispatchId))}
   const inboxes=[...ids].map(id=>{
     const b=observed.inboxes.get(id)
     return {chat:id,bot:chatInfo.find(c=>c.id===id)?.bot||'',checked:!!b,
       ...pick(b,'ts ms cached count truncated limitReached reportedTruncated hasNext error code ignored'),
+      relays:(b?.runRows||[]).map(m=>pick(m,'id run side at seq thread request')),
       accepted:b?.rows?.length||0,storageError:observed.storageErrors.get(id)||''}
   })
   return {input,inboxes,cachedIds:(observed.saved.get(row.t.number)?.mail||[]).map(m=>m.id),
@@ -99,13 +109,13 @@ function capture(row,source){
 
 export function replay(snapshot){
   const {input,expected}=snapshot,trace=[]
-  const rows=assemble({...input,gaps:new Set(input.gaps),agents:new Map(input.agents),trees:[],
+  const rows=assemble({...input,confirmed:new Set(input.confirmed||[]),gaps:new Set(input.gaps),agents:new Map(input.agents),trees:[],
     events:new Map(),bindings:new Map(),treeLinks:{forItem:()=>({})},
-    trace:(code,m,round)=>trace.push({code,why:codes[code]||code,...pick(m,'id type from to at seq thread request'),round})
+    trace:(code,m,round)=>trace.push({code,why:codes[code]||code,...pick(m,'id type from to at seq thread request run side proof'),round})
   }).tasks
   const row=rows.find(x=>x.t.number===input.items[0].number)
-  row.item=input.items[0]
-  attachWorkers([row],input.workers,input.chats)
+  for(const entry of rows)entry.item=input.items.find(x=>x.number===entry.t.number)
+  attachWorkers(rows,input.workers,input.chats)
   const actual=summary(row)
   return {matches:hash(actual)===hash(expected),actual,trace}
 }
@@ -116,7 +126,7 @@ function explain(row,round,screen){
   const {t}=row,records=t.nodes.filter(n=>n.r===round)
   return stages.map((bot,i)=>{
     const n=records.find(n=>n.i===i)
-    const ahead=!t.uncertain&&records.some(n=>n.i>i)
+    const ahead=(!t.uncertain||t.pendingRun||t.retained)&&records.some(n=>n.i>i)
     const state=ahead?'done':n?.state||(t.uncertain&&round===t.round?'unknown':'idle')
     const reason=ahead?(n?'advanced':'inherited'):n?.reason||(t.pendingRequirement?'start':state==='unknown'?'unverified':'idle')
     const visible=screen[i]||''
@@ -186,6 +196,9 @@ const trim=(map,n)=>{while(map.size>n)map.delete(map.keys().next().value)}
 function headline(row,issues,steps,check){
   if(check&&!check.matches)return '离线重算结果与同步记录不同，请保留报告。'
   if(steps.some(s=>s.mismatch))return '页面与后台的节点状态不同，已保留两份结果。'
+  if(row?.t.retained)return '收件箱读取不完整，已保留上次核实的进度。'
+  if(row?.t.pendingRun)return '发现新的派发，暂时无法确认所属会话。'
+  if(row?.t.partial&&!row.t.uncertain)return '部分历史交接待核实，当前节点按最新有效派发展示。'
   if(issues.length)return '派发记录待核实，已暂停自动标记前置节点完成。'
   if(row?.t.pendingRequirement)return '已发给 FeatureDev，尚未关联事项。'
   if(row&&!row.t.nodes.length)return '未匹配到子 Bot 派发，请检查收件箱和消息记录。'
@@ -248,7 +261,7 @@ export function createDiagnostics({run,storage,home,profiler}){
     if(log.events.at(-1)?.signature===signature&&(!launch||log.launch?.id===launch.id))return
     if(launch&&!t.shared)log.launch=launch
     log.events.push({...event,signature,at:src.at})
-    if(t.uncertain)log.problem={at:src.at,...capture(row,src)}
+    if(t.uncertain||t.partial)log.problem={at:src.at,...capture(row,src)}
     log.events=log.events.slice(-32)
     // Keep private storage bounded even when the host returns a large inbox.
     if(log.problem&&Buffer.byteLength(JSON.stringify(log.problem))>48000){
@@ -396,7 +409,7 @@ export function createDiagnostics({run,storage,home,profiler}){
       syncs:[...syncs],operations,performance,latestSync:src?.at||0,ui:{selected,screenAt,steps,uiError:String(uiError||'').slice(0,500)},
       agents:src?.bots||[],workerListPartial:src?.workers.partial,launch,
       history,storageError:log?.readError||log?.writeError||src?.recordError,
-      task:t?{...identity(row),...pick(t,'owner path treeId treeInstance treeProof missing phase shared uncertain')}:null,
+      task:t?{...identity(row),...pick(t,'owner path treeId treeInstance treeProof missing phase shared uncertain partial gapBots')}:null,
       snapshot,check,previousProblem:log?.problem?.at!==src?.at?log?.problem:undefined}
     if(row){
       report.events=row.log.map(e=>({...pick(e,'id at i r actor actorChatId actorBotId requestId answers'),asked:!!e.ask}))

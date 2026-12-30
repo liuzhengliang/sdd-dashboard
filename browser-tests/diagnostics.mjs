@@ -33,6 +33,7 @@ for(const [entry,width,colorScheme] of [['editor',1260,'dark'],['index',380,'lig
     if(a[1]==='list')return {bots}
     if(a[1]==='item')return a[2]==='list'?{items:a[4]==='FeatureDev'?[item]:[]}:{item,events:[]}
     if(a[1]==='chats')return {chats:[{id:a[3]==='FeatureDev'?'fd':a[3]}]}
+    if(a[1]==='run-list')return {runs:[]}
     if(a[1]==='worker-list')return {workers:[]}
     if(a[1]==='inbox')return {messages:mail.filter(m=>m.to_handle===a[3]),truncated:a[3]===talk('PRD')}
     throw Error('unexpected '+a.slice(0,2))
@@ -57,7 +58,7 @@ for(const [entry,width,colorScheme] of [['editor',1260,'dark'],['index',380,'lig
   await diag.locator('.diagStep').first().waitFor()
   await page.waitForTimeout(220)
   await shot('preview')
-  assert.equal(await diag.locator('.diagStep .pill.replied').count(),3)
+  assert.equal(await diag.locator('.diagStep .pill.done').count(),3)
   assert.match(await diag.innerText(),/已复算 · 结果一致/)
   assert.match(await diag.innerText(),/PRD.*未返回的消息/)
   await diag.locator('summary').first().click()
@@ -71,14 +72,14 @@ for(const [entry,width,colorScheme] of [['editor',1260,'dark'],['index',380,'lig
   assert.equal(report.task.title,item.title)
   assert.equal(await diag.locator('.diagTarget').textContent(),item.title)
   assert.equal(report.check.matches,true)
-  assert.deepEqual(report.ui.steps.map(x=>x.visible),['replied','replied','replied','wait','unknown','unknown','unknown'])
+  assert.deepEqual(report.ui.steps.map(x=>x.visible),['done','done','done','wait','idle','idle','idle'])
   assert(await diag.evaluate(x=>x.scrollWidth<=x.clientWidth+1))
   await diag.getByRole('button',{name:'清除本需求日志'}).click()
   await diag.waitFor({state:'hidden'})
   await page.locator('.pendingNode').click()
   await diag.getByRole('button',{name:'导出 JSON'}).waitFor()
   assert.equal(await diag.locator('pre').count(),0)
-  assert.equal(await diag.locator('.diagStep .pill.replied').count(),3)
+  assert.equal(await diag.locator('.diagStep .pill.done').count(),3)
   assert.equal(JSON.parse(await readFile(file,'utf8')).launch.body,body)
   await page.keyboard.press('Escape')
   await page.locator('[data-act=closeDrawer]').click()
